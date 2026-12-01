@@ -44,30 +44,28 @@ vi.mock('../auth/session.js', async () => {
 });
 
 vi.mock('../service/downloader.js', () => ({
-  Downloader: class {
-    async download(_bookId: number, options: { signal: AbortSignal }) {
-      state.started = true;
-      if (!state.cancelled) {
-        return {
-          book: {
-            id: 42,
-            title: '合成小说',
-            author: '合成作者',
-            description: '',
-            catalogueUrl: 'https://example.test/42',
-            metadata: {},
-            volumes: [],
-            assets: [],
-          },
-          epubPath: '/synthetic/42.epub',
-          workspaceDirectory: '/synthetic/42',
-        };
-      }
-      await new Promise<void>((resolve) => {
-        options.signal.addEventListener('abort', () => resolve(), { once: true });
-      });
-      throw options.signal.reason;
+  downloadBook: async (_client: unknown, _bookId: number, options: { signal: AbortSignal }) => {
+    state.started = true;
+    if (!state.cancelled) {
+      return {
+        book: {
+          id: 42,
+          title: '合成小说',
+          author: '合成作者',
+          description: '',
+          catalogueUrl: 'https://example.test/42',
+          metadata: {},
+          volumes: [],
+          assets: [],
+        },
+        epubPath: '/synthetic/42.epub',
+        workspaceDirectory: '/synthetic/42',
+      };
     }
+    await new Promise<void>((resolve) => {
+      options.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    throw options.signal.reason;
   },
 }));
 

@@ -10,7 +10,7 @@ import type { IllustrationMap } from '../domain/illustration-layout.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { parseBookDetails, parseCatalogue, parseChapter } from '../site/parser.js';
 import { Wenku8Client } from '../site/client.js';
-import { Downloader } from './downloader.js';
+import { downloadBook, type DownloadOptions } from './downloader.js';
 import { inspectIllustrations } from './illustration-inspection.js';
 
 const directories: string[] = [];
@@ -54,11 +54,10 @@ async function fixture() {
       response: new Response(image, { headers: { 'content-type': 'image/png' } }),
     });
   });
-  const builder = new EpubBuilder();
-  const build = vi.spyOn(builder, 'build');
-  const downloader = new Downloader(client, builder);
+  const build = vi.spyOn(EpubBuilder.prototype, 'build');
   const options = { workDirectory: root, outputDirectory: root };
-  const first = await downloader.download(42, options);
+  const download = (downloadOptions: DownloadOptions) => downloadBook(client, 42, downloadOptions);
+  const first = await download(options);
   const report = await inspectIllustrations(42, root);
   const target = report.markers.find((item) => item.kind === 'symbol')!;
   const source = report.images[0]!;
@@ -84,12 +83,12 @@ async function fixture() {
       },
     ],
   };
-  return { root, first, options, downloader, map, bytes, chapters, build, urlMarkerImage };
+  return { root, first, options, download, map, bytes, chapters, build, urlMarkerImage };
 }
 
 describe('illustration download integration', () => {
   it('reuses old source caches, moves images into XHTML, removes empty gallery navigation and reverses by rebuilding from sources', async () => {
-    const { first, downloader, options, map, bytes, chapters, urlMarkerImage } = await fixture();
+    const { first, download, options, map, bytes, chapters, urlMarkerImage } = await fixture();
     const sourcePaths = first.book.volumes[0]!.chapters.flatMap((chapter) => [
       path.join(first.workspaceDirectory, 'chapters', `${chapter.id}.json`),
       path.join(first.workspaceDirectory, 'raw', 'chapters', `${chapter.id}.html`),
@@ -104,7 +103,7 @@ describe('illustration download integration', () => {
       text: '（插图001）',
     });
     chapters.mockClear();
-    const result = await downloader.download(42, { ...options, illustrationMap: map });
+    const result = await download({ ...options, illustrationMap: map });
     expect(chapters).not.toHaveBeenCalled();
     expect(bytes).toHaveBeenCalledTimes(2);
     expect(bytes.mock.calls[1]![0]).toBe(urlMarkerImage);
@@ -160,12 +159,12 @@ describe('illustration download integration', () => {
         await run('java', ['-jar', process.env.EPUBCHECK_JAR, result.epubPath]);
       else await run('epubcheck', [result.epubPath]);
     }
-    const repeated = await downloader.download(42, { ...options, illustrationMap: map });
+    const repeated = await download({ ...options, illustrationMap: map });
     expect(repeated.book.volumes).toEqual(result.book.volumes);
     expect(repeated.book.assets).toHaveLength(result.book.assets.length);
     expect(repeated.book.assets).toEqual(expect.arrayContaining(result.book.assets));
     expect(await readFile(layoutPath, 'utf8')).toBe(layoutText);
-    expect((await downloader.download(42, options)).book).toEqual(first.book);
+    expect((await download(options)).book).toEqual(first.book);
     expect(await Promise.all(sourcePaths.map((filename) => readFile(filename, 'utf8')))).toEqual(
       sourceBytes,
     );
@@ -175,7 +174,7 @@ describe('illustration download integration', () => {
   it.each(['changed-image', 'missing-image', 'changed-chapter', 'duplicate-target'])(
     'rejects %s maps even with missing images allowed and preserves previous outputs',
     async (scenario) => {
-      const { first, options, downloader, map, build, bytes } = await fixture();
+      const { first, options, download, map, build, bytes } = await fixture();
       const bookPath = path.join(first.workspaceDirectory, 'book.json');
       const previousBook = await readFile(bookPath, 'utf8');
       const previousEpub = await readFile(first.epubPath);
@@ -202,7 +201,7 @@ describe('illustration download integration', () => {
       } else map.entries.push(structuredClone(map.entries[0]!));
       build.mockClear();
       await expect(
-        downloader.download(42, { ...options, illustrationMap: map, allowMissingImages: true }),
+        download({ ...options, illustrationMap: map, allowMissingImages: true }),
       ).rejects.toThrow(/插图映射校验失败/);
       expect(build).not.toHaveBeenCalled();
       expect(await readFile(bookPath, 'utf8')).toBe(previousBook);
@@ -214,7 +213,7 @@ describe('illustration download integration', () => {
   );
 
   it('keeps the existing missing-image policy for recovered URLs', async () => {
-    const { options, downloader, bytes, urlMarkerImage, first } = await fixture();
+    const { options, download, bytes, urlMarkerImage, first } = await fixture();
     const previousEpub = await readFile(first.epubPath);
     const bookPath = path.join(first.workspaceDirectory, 'book.json');
     const previousBook = await readFile(bookPath, 'utf8');
@@ -224,9 +223,7 @@ describe('illustration download integration', () => {
         ? Promise.reject(new Error('Unavailable inline image'))
         : original(url, ...args),
     );
-    await expect(
-      downloader.download(42, { ...options, relocateIllustrations: true }),
-    ).rejects.toThrow(/缺少图片/);
+    await expect(download({ ...options, relocateIllustrations: true })).rejects.toThrow(/缺少图片/);
     expect(await readFile(first.epubPath)).toEqual(previousEpub);
     expect(await readFile(bookPath, 'utf8')).not.toBe(previousBook);
     const attemptedBook = JSON.parse(await readFile(bookPath, 'utf8')) as typeof first.book;
@@ -243,7 +240,7 @@ describe('illustration download integration', () => {
       await readFile(path.join(first.workspaceDirectory, 'manifest.json'), 'utf8'),
     ) as { resources: { epub: { state: string } } };
     expect(manifest.resources.epub.state).toBe('failed');
-    const result = await downloader.download(42, {
+    const result = await download({
       ...options,
       relocateIllustrations: true,
       allowMissingImages: true,

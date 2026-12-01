@@ -41,9 +41,3 @@ export function parsePositiveInteger(value: string): number {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error(`必须是正整数：${value}`);
   return number;
 }
-
-export function parseNonNegativeInteger(value: string): number {
-  const number = Number(value);
-  if (!Number.isSafeInteger(number) || number < 0) throw new Error(`必须是非负整数：${value}`);
-  return number;
-}

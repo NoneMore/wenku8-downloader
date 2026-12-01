@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Book } from '../domain/book.js';
+import { errorMessage } from '../domain/errors.js';
 import { manifestSchema, type Manifest, type ResourceRecord } from './schema.js';
 
 const MANIFEST = 'manifest.json';
@@ -182,8 +183,4 @@ export class BookWorkspace {
       .then(() => undefined);
     await this.manifestWrite;
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

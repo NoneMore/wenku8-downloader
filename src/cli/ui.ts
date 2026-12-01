@@ -196,8 +196,6 @@ function eventMarker(event: ProgressEvent): string {
       return color.green('完成');
     case 'failed':
       return color.red('失败');
-    case 'retry':
-      return color.yellow('重试');
     case 'info':
     case undefined:
       return color.dim('进行');

@@ -63,3 +63,7 @@ export class AuthenticationRequiredError extends Wenku8Error {
 export function isAuthenticationError(error: unknown): boolean {
   return error instanceof AuthenticationRequiredError || error instanceof CloudflareChallengeError;
 }
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

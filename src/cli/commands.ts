@@ -7,12 +7,7 @@ import { parseBookReference } from '../domain/ids.js';
 import { inspectIllustrations, inspectionExitCode } from '../service/illustration-inspection.js';
 import { userConfigDirectory } from '../storage/paths.js';
 import { readManifest } from '../storage/workspace.js';
-import {
-  parseNonNegativeInteger,
-  parsePositiveInteger,
-  parseSugoiYear,
-  parseToplistSort,
-} from './args.js';
+import { parsePositiveInteger, parseSugoiYear, parseToplistSort } from './args.js';
 import {
   DEFAULT_OUTPUT_DIRECTORY,
   DEFAULT_WORK_DIRECTORY,
@@ -196,18 +191,6 @@ function withDownloadOptions(command: Command): Command {
     .option('-w, --work-dir <directory>', '工作区目录', DEFAULT_WORK_DIRECTORY)
     .option('-c, --concurrency <number>', '网络并发数', parsePositiveInteger, 3)
     .option('-r, --rate-limit <number>', '每秒最多请求数', parsePositiveInteger, 1)
-    .option(
-      '--chapter-retry-rounds <number>',
-      '章节失败后的整轮自动重试次数',
-      parseNonNegativeInteger,
-      2,
-    )
-    .option(
-      '--chapter-retry-delay <ms>',
-      '章节自动重试轮次之间的等待毫秒数',
-      parseNonNegativeInteger,
-      15_000,
-    )
     .option('--allow-missing-images', '允许生成缺图 EPUB')
     .option('--http-stats', '打印 HTTP 传输统计')
     .option('--verbose-progress', '显示每个章节的详细进度日志');

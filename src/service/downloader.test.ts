@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,14 +11,26 @@ import {
   AuthenticationRequiredError,
   CloudflareChallengeError,
   CopyrightUnavailableError,
+  IncompleteBookError,
+  NonRetryableHttpError,
 } from '../domain/errors.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { manifestSchema } from '../storage/schema.js';
 import { BookWorkspace } from '../storage/workspace.js';
-import { Downloader, type ProgressEvent } from './downloader.js';
-import { NonRetryableHttpError } from '../domain/errors.js';
+import { downloadBook, type ProgressEvent } from './downloader.js';
 
-describe('Downloader', () => {
+const servers: ReturnType<typeof createServer>[] = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await Promise.all(
+    servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
+  );
+  servers.length = 0;
+});
+
+describe('downloadBook', () => {
   for (const preferCurl of [false, true]) {
     for (const challenge of [true, false]) {
       it(`handles HTTP 200 HTML image responses (${preferCurl ? 'curl' : 'Node'}, ${challenge ? 'challenge' : 'ordinary HTML'})`, async () => {
@@ -56,9 +68,8 @@ describe('Downloader', () => {
           }),
         );
         const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-image-html-'));
-        const builder = new EpubBuilder();
-        const build = vi.spyOn(builder, 'build');
-        const result = new Downloader(client, builder).download(42, {
+        const build = vi.spyOn(EpubBuilder.prototype, 'build');
+        const result = downloadBook(client, 42, {
           workDirectory: root,
           outputDirectory: root,
           allowMissingImages: true,
@@ -89,61 +100,63 @@ describe('Downloader', () => {
     'unreachable curl proxy',
     'unreachable curl environment proxy',
     'hanging curl proxy',
-  ])('propagates image authentication and proxy blocks even when missing images are allowed: %s', async (blocked) => {
-    const environmentProxy = blocked === 'unreachable curl environment proxy';
-    const hangingProxy = blocked === 'hanging curl proxy';
-    let proxyUrl = 'http://127.0.0.1:1';
-    let proxyRequests = 0;
-    if (hangingProxy) {
-      const server = createServer(() => {
-        proxyRequests += 1;
+  ])(
+    'propagates image authentication and proxy blocks even when missing images are allowed: %s',
+    async (blocked) => {
+      const environmentProxy = blocked === 'unreachable curl environment proxy';
+      const hangingProxy = blocked === 'hanging curl proxy';
+      let proxyUrl = 'http://127.0.0.1:1';
+      let proxyRequests = 0;
+      if (hangingProxy) {
+        const server = createServer(() => {
+          proxyRequests += 1;
+        });
+        servers.push(server);
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('Test proxy did not bind');
+        proxyUrl = `http://127.0.0.1:${address.port}`;
+      }
+      if (environmentProxy) {
+        vi.stubEnv('http_proxy', 'http://127.0.0.1:1');
+        vi.stubEnv('no_proxy', '');
+        vi.stubEnv('NO_PROXY', '');
+      }
+      const client = new Wenku8Client(
+        typeof blocked === 'string'
+          ? {
+              preferCurl: true,
+              retries: hangingProxy ? 2 : 0,
+              timeoutMs: 100,
+              minDelayMs: 1,
+              ...(environmentProxy ? {} : { proxy: proxyUrl }),
+            }
+          : {},
+      );
+      const raw =
+        '<div id="content"><span><b>封面认证测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>';
+      const book = parseBookDetails(raw, 42, 'https://www.wenku8.net/book/42.htm');
+      book.coverSourceUrl = `${environmentProxy || hangingProxy ? 'http' : 'https'}://www.wenku8.net/cover.jpg`;
+      vi.spyOn(client, 'getBookDetails').mockResolvedValue({ raw, book });
+      vi.spyOn(client, 'getCatalogue').mockResolvedValue({ raw: '<table></table>', volumes: [] });
+      if (typeof blocked !== 'string') vi.spyOn(client.http, 'bytes').mockRejectedValue(blocked);
+      const build = vi.spyOn(EpubBuilder.prototype, 'build');
+      const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-image-auth-'));
+      const download = downloadBook(client, 42, {
+        workDirectory: root,
+        outputDirectory: root,
+        allowMissingImages: true,
       });
-      servers.push(server);
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const address = server.address();
-      if (!address || typeof address === 'string') throw new Error('Test proxy did not bind');
-      proxyUrl = `http://127.0.0.1:${address.port}`;
-    }
-    if (environmentProxy) {
-      vi.stubEnv('http_proxy', 'http://127.0.0.1:1');
-      vi.stubEnv('no_proxy', '');
-      vi.stubEnv('NO_PROXY', '');
-    }
-    const client = new Wenku8Client(
-      typeof blocked === 'string'
-        ? {
-            preferCurl: true,
-            retries: hangingProxy ? 2 : 0,
-            timeoutMs: 100,
-            minDelayMs: 1,
-            ...(environmentProxy ? {} : { proxy: proxyUrl }),
-          }
-        : {},
-    );
-    const raw =
-      '<div id="content"><span><b>封面认证测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>';
-    const book = parseBookDetails(raw, 42, 'https://www.wenku8.net/book/42.htm');
-    book.coverSourceUrl = `${environmentProxy || hangingProxy ? 'http' : 'https'}://www.wenku8.net/cover.jpg`;
-    vi.spyOn(client, 'getBookDetails').mockResolvedValue({ raw, book });
-    vi.spyOn(client, 'getCatalogue').mockResolvedValue({ raw: '<table></table>', volumes: [] });
-    if (typeof blocked !== 'string') vi.spyOn(client.http, 'bytes').mockRejectedValue(blocked);
-    const builder = new EpubBuilder();
-    const build = vi.spyOn(builder, 'build');
-    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-image-auth-'));
-    const download = new Downloader(client, builder).download(42, {
-      workDirectory: root,
-      outputDirectory: root,
-      allowMissingImages: true,
-    });
-    if (typeof blocked === 'string')
-      await expect(download).rejects.toBeInstanceOf(NonRetryableHttpError);
-    else await expect(download).rejects.toBe(blocked);
-    expect(build).not.toHaveBeenCalled();
-    if (hangingProxy) {
-      expect(proxyRequests).toBe(1);
-      expect(client.http.stats().automaticRetries).toBe(0);
-    }
-  });
+      if (typeof blocked === 'string')
+        await expect(download).rejects.toBeInstanceOf(NonRetryableHttpError);
+      else await expect(download).rejects.toBe(blocked);
+      expect(build).not.toHaveBeenCalled();
+      if (hangingProxy) {
+        expect(proxyRequests).toBe(1);
+        expect(client.http.stats().automaticRetries).toBe(0);
+      }
+    },
+  );
 
   for (const blocked of [
     new AuthenticationRequiredError(),
@@ -174,15 +187,9 @@ describe('Downloader', () => {
         });
       });
       const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-auth-resume-'));
-      const builder = new EpubBuilder();
-      const build = vi.spyOn(builder, 'build');
-      const downloader = new Downloader(client, builder);
+      const build = vi.spyOn(EpubBuilder.prototype, 'build');
       await expect(
-        downloader.download(42, {
-          workDirectory: root,
-          outputDirectory: root,
-          chapterConcurrency: 1,
-        }),
+        downloadBook(client, 42, { workDirectory: root, outputDirectory: root }),
       ).rejects.toBe(blocked);
       expect(chapter.mock.calls.map(([item]) => item.title)).toEqual(['第一章', '第二章']);
       expect(build).not.toHaveBeenCalled();
@@ -196,11 +203,7 @@ describe('Downloader', () => {
       ).toHaveLength(1);
       signedIn = true;
       chapter.mockClear();
-      await downloader.download(42, {
-        workDirectory: root,
-        outputDirectory: root,
-        chapterConcurrency: 1,
-      });
+      await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
       expect(chapter.mock.calls.map(([item]) => item.title)).toEqual(['第二章', '第三章']);
       expect(build).toHaveBeenCalledOnce();
       const [firstChapter, secondChapter] = parseCatalogue(catalogue, catalogueUrl).flatMap(
@@ -219,15 +222,6 @@ describe('Downloader', () => {
       });
     });
   }
-  const servers: ReturnType<typeof createServer>[] = [];
-  afterEach(async () => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-    await Promise.all(
-      servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
-    );
-    servers.length = 0;
-  });
 
   it('downloads assets, builds an EPUB and reuses the completed workspace', async () => {
     const image = await sharp({
@@ -284,12 +278,12 @@ describe('Downloader', () => {
     }
 
     const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-download-'));
-    const downloader = new Downloader(new FixtureClient());
-    const first = await downloader.download(42, { workDirectory: root, outputDirectory: root });
+    const client = new FixtureClient();
+    const first = await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
     expect((await readFile(first.epubPath)).byteLength).toBeGreaterThan(1000);
     expect(imageRequests).toBe(1);
 
-    const second = await downloader.download(42, { workDirectory: root, outputDirectory: root });
+    const second = await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
     expect(second.epubPath).toBe(first.epubPath);
     expect(imageRequests).toBe(1);
     const manifest = manifestSchema.parse(
@@ -310,7 +304,7 @@ describe('Downloader', () => {
     const chapterId = first.book.volumes[0]!.chapters[0]!.id;
     await rm(path.join(root, '42', 'raw', 'detail.html'));
     await rm(path.join(root, '42', 'chapters', `${chapterId}.json`));
-    await downloader.download(42, { workDirectory: root, outputDirectory: root });
+    await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
     const recovered = manifestSchema.parse(
       JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
     );
@@ -376,24 +370,21 @@ describe('Downloader', () => {
 
     const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-copyright-'));
     await expect(
-      new Downloader(new CopyrightClient()).download(42, {
-        workDirectory: root,
-        chapterConcurrency: 2,
-      }),
+      downloadBook(new CopyrightClient(), 42, { workDirectory: root, outputDirectory: root }),
     ).rejects.toThrow(/因版权问题/);
     expect(chapterRequests).toBeLessThanOrEqual(2);
   });
 
-  it('reports chapter failures and retry rounds without counting failed attempts as complete', async () => {
+  it('collects chapter failures, skips the EPUB and resumes with completed chapters', async () => {
     const attempts = new Map<string, number>();
 
-    class RetryingClient extends Wenku8Client {
+    class FlakyClient extends Wenku8Client {
       constructor() {
         super({ concurrency: 1, retries: 0, timeoutMs: 2_000, requestsPerSecond: 20 });
       }
 
       override getBookDetails(bookId: number): Promise<{ book: BookDetails; raw: string }> {
-        const raw = `<div id="content"><span><b>重试测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>`;
+        const raw = `<div id="content"><span><b>失败收集测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>`;
         return Promise.resolve({
           raw,
           book: parseBookDetails(raw, bookId, `https://www.wenku8.net/book/${bookId}.htm`),
@@ -431,32 +422,225 @@ describe('Downloader', () => {
     }
 
     const events: ProgressEvent[] = [];
-    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-retry-'));
-    await new Downloader(new RetryingClient()).download(42, {
+    const build = vi.spyOn(EpubBuilder.prototype, 'build');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-chapter-failure-'));
+    const client = new FlakyClient();
+    const download = downloadBook(client, 42, {
       workDirectory: root,
       outputDirectory: root,
-      chapterConcurrency: 1,
-      chapterRetryRounds: 1,
-      chapterRetryDelayMs: 1,
       onProgress: (event) => events.push(event),
     });
-
-    const failed = events.find((event) => event.phase === 'chapters' && event.kind === 'failed');
-    const retry = events.find((event) => event.phase === 'chapters' && event.kind === 'retry');
-    const completed = events.filter(
-      (event) => event.phase === 'chapters' && event.kind === 'complete',
-    );
-    expect(failed).toMatchObject({ completed: 0, total: 2 });
-    expect(retry).toMatchObject({ completed: 1, total: 2 });
-    expect(completed.map((event) => event.completed)).toEqual([1, 2]);
+    await expect(download).rejects.toBeInstanceOf(IncompleteBookError);
+    await expect(download).rejects.toThrow(/第一章: HTTP 429 for test/);
+    expect(build).not.toHaveBeenCalled();
+    expect(
+      events.filter((event) => event.phase === 'chapters' && event.kind === 'failed'),
+    ).toMatchObject([{ completed: 0, total: 2 }]);
+    expect(
+      events
+        .filter((event) => event.phase === 'chapters' && event.kind === 'complete')
+        .map((event) => event.completed),
+    ).toEqual([1]);
     const manifest = manifestSchema.parse(
       JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
     );
     const chapters = Object.values(manifest.resources).filter(
       (resource) => resource.kind === 'chapter',
     );
-    expect(chapters.every((resource) => resource.state === 'complete')).toBe(true);
-    expect(chapters.map((resource) => resource.attempts).sort()).toEqual([1, 2]);
+    expect(chapters.map((resource) => resource.state).sort()).toEqual(['complete', 'failed']);
+    expect(manifest.resources.epub).toBeUndefined();
+
+    await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
+    expect(build).toHaveBeenCalledOnce();
+    const resumed = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    const resumedChapters = Object.values(resumed.resources).filter(
+      (resource) => resource.kind === 'chapter',
+    );
+    expect(resumedChapters.every((resource) => resource.state === 'complete')).toBe(true);
+    expect(resumedChapters.map((resource) => resource.attempts).sort()).toEqual([1, 2]);
+  });
+
+  it('cancels an in-flight chapter without starting later chapters or the EPUB', async () => {
+    class CancellableClient extends Wenku8Client {
+      readonly chapterCalls: string[] = [];
+      hangChapter = true;
+
+      constructor() {
+        super({ concurrency: 1, retries: 0, timeoutMs: 2_000, requestsPerSecond: 20 });
+      }
+
+      override getBookDetails(bookId: number): Promise<{ book: BookDetails; raw: string }> {
+        const raw = `<div id="content"><span><b>取消测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>`;
+        return Promise.resolve({
+          raw,
+          book: parseBookDetails(raw, bookId, `https://www.wenku8.net/book/${bookId}.htm`),
+        });
+      }
+
+      override getCatalogue(): Promise<{ volumes: Volume[]; raw: string }> {
+        const raw = `<table>
+          <tr><td colspan="3">第一卷</td></tr>
+          <tr>
+            <td><a href="1.htm">第一章</a></td>
+            <td><a href="2.htm">第二章</a></td>
+            <td><a href="3.htm">第三章</a></td>
+          </tr>
+        </table>`;
+        return Promise.resolve({
+          raw,
+          volumes: parseCatalogue(raw, 'https://www.wenku8.net/novel/42/index.htm'),
+        });
+      }
+
+      override getChapter(
+        chapter: Chapter,
+        signal?: AbortSignal,
+      ): Promise<{ chapter: Chapter; raw: string }> {
+        this.chapterCalls.push(chapter.title);
+        if (chapter.title !== '第二章' || !this.hangChapter) {
+          return Promise.resolve({
+            raw: '<div id="content">正文</div>',
+            chapter: { ...chapter, blocks: [{ type: 'paragraph', text: '正文' }] },
+          });
+        }
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('用户取消')), { once: true });
+        });
+      }
+    }
+
+    const controller = new AbortController();
+    const build = vi.spyOn(EpubBuilder.prototype, 'build');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-cancel-chapter-'));
+    const client = new CancellableClient();
+    const download = downloadBook(client, 42, {
+      workDirectory: root,
+      outputDirectory: root,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(client.chapterCalls).toEqual(['第一章', '第二章']));
+    controller.abort(new Error('用户取消'));
+    await expect(download).rejects.toThrow('用户取消');
+    expect(client.chapterCalls).toEqual(['第一章', '第二章']);
+    expect(build).not.toHaveBeenCalled();
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    const chapters = Object.values(manifest.resources).filter(
+      (resource) => resource.kind === 'chapter',
+    );
+    expect(chapters).toHaveLength(2);
+    expect(chapters.map((resource) => resource.state).sort()).toEqual(['complete', 'failed']);
+
+    client.hangChapter = false;
+    await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
+    expect(client.chapterCalls).toEqual(['第一章', '第二章', '第二章', '第三章']);
+    expect(build).toHaveBeenCalledOnce();
+  });
+
+  it('cancels image downloads, keeps settled assets and builds only on resume', async () => {
+    const image = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#224466' },
+    })
+      .png()
+      .toBuffer();
+    let firstRequests = 0;
+    let secondRequests = 0;
+    let hangSecond = true;
+    const secondResponses: ServerResponse[] = [];
+    const server = createServer((request, response) => {
+      if (request.url === '/first.png') {
+        firstRequests += 1;
+        response.writeHead(200, { 'content-type': 'image/png' });
+        response.end(image);
+        return;
+      }
+      secondRequests += 1;
+      if (hangSecond) {
+        secondResponses.push(response);
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'image/png' });
+      response.end(image);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Test server did not bind');
+    const firstImageUrl = `http://127.0.0.1:${address.port}/first.png`;
+    const secondImageUrl = `http://127.0.0.1:${address.port}/second.png`;
+
+    class ImageClient extends Wenku8Client {
+      constructor() {
+        super({ concurrency: 2, retries: 0, timeoutMs: 2_000, requestsPerSecond: 20 });
+      }
+
+      override getBookDetails(bookId: number): Promise<{ book: BookDetails; raw: string }> {
+        const raw = `<div id="content"><span><b>取消图片测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>`;
+        return Promise.resolve({
+          raw,
+          book: parseBookDetails(raw, bookId, `https://www.wenku8.net/book/${bookId}.htm`),
+        });
+      }
+
+      override getCatalogue(): Promise<{ volumes: Volume[]; raw: string }> {
+        const raw = `<table><tr><td colspan="2">第一卷</td></tr><tr><td><a href="1.htm">第一章</a></td><td><a href="2.htm">第二章</a></td></tr></table>`;
+        return Promise.resolve({
+          raw,
+          volumes: parseCatalogue(raw, 'https://www.wenku8.net/novel/42/index.htm'),
+        });
+      }
+
+      override getChapter(chapter: Chapter): Promise<{ chapter: Chapter; raw: string }> {
+        const sourceUrl = chapter.title === '第一章' ? firstImageUrl : secondImageUrl;
+        return Promise.resolve({
+          raw: '<div id="content">正文</div>',
+          chapter: {
+            ...chapter,
+            blocks: [
+              { type: 'paragraph', text: '正文' },
+              { type: 'image', sourceUrl, alt: '插图' },
+            ],
+          },
+        });
+      }
+    }
+
+    const controller = new AbortController();
+    const build = vi.spyOn(EpubBuilder.prototype, 'build');
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-cancel-images-'));
+    const client = new ImageClient();
+    const download = downloadBook(client, 42, {
+      workDirectory: root,
+      outputDirectory: root,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => {
+      expect(firstRequests).toBe(1);
+      expect(secondRequests).toBe(1);
+    });
+    controller.abort(new Error('用户取消'));
+    await expect(download).rejects.toThrow('用户取消');
+    expect(build).not.toHaveBeenCalled();
+    expect(secondRequests).toBe(1);
+    for (const response of secondResponses) response.destroy();
+
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    const images = Object.values(manifest.resources).filter(
+      (resource) => resource.kind === 'image',
+    );
+    expect(images.map((resource) => resource.state).sort()).toEqual(['complete', 'failed']);
+    expect(manifest.resources.epub).toBeUndefined();
+
+    hangSecond = false;
+    await downloadBook(client, 42, { workDirectory: root, outputDirectory: root });
+    expect(build).toHaveBeenCalledOnce();
+    expect(firstRequests).toBe(1);
+    expect(secondRequests).toBe(2);
   });
 
   it('keeps rejecting a cached chapter whose raw page reports copyright unavailability', async () => {
@@ -502,7 +686,7 @@ describe('Downloader', () => {
     vi.spyOn(client.http, 'text').mockRejectedValue(new Error('Network forbidden'));
     const getChapter = vi.spyOn(client, 'getChapter');
     await expect(
-      new Downloader(client).download(42, { workDirectory: root, outputDirectory: root }),
+      downloadBook(client, 42, { workDirectory: root, outputDirectory: root }),
     ).rejects.toBeInstanceOf(CopyrightUnavailableError);
     expect(getChapter).not.toHaveBeenCalled();
     const manifest = manifestSchema.parse(
