@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Book, Chapter } from '../domain/book.js';
+import type { Book, Chapter } from '../book.js';
 import { parseChapter, parsePackedChapter } from '../site/parser.js';
 import {
   IllustrationMapError,
@@ -8,7 +8,7 @@ import {
   parseIllustrationMap,
   verifyIllustrationAssets,
   type IllustrationMap,
-} from './illustrations.js';
+} from './layout.js';
 
 const imageUrl = 'https://example.test/image.png';
 const digest = 'a'.repeat(64);
@@ -37,7 +37,6 @@ function fixture(): Book {
         relativePath: 'image.png',
         mediaType: 'image/png',
         sha256: digest,
-        bytes: 12,
         role: 'illustration',
       },
     ],

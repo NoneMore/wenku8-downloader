@@ -6,7 +6,7 @@ import {
   isLoginRequired,
   loginFailure,
   parseLoginForm,
-} from './auth.js';
+} from './pages.js';
 
 // Synthetic structure matches field names and action observed on the live login page.
 const loginHtml = `<form method="post" action="${LOGIN_URL}?do=submit">

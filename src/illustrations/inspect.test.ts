@@ -3,10 +3,10 @@ import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sha256 } from '../domain/ids.js';
+import { sha256 } from '../hash.js';
 import { parseCatalogue, parsePackedChapter } from '../site/parser.js';
 import { BookWorkspace } from '../storage/workspace.js';
-import { inspectIllustrations, inspectionExitCode } from './illustration-inspection.js';
+import { inspectIllustrations, inspectionExitCode } from './inspect.js';
 
 const directories: string[] = [];
 afterEach(async () => {

@@ -1,0 +1,11 @@
+.git
+.github
+node_modules
+.pnpm-store
+dist
+downloads
+coverage
+*.epub
+*.log
+.env
+.env.*

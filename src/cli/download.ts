@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { Listr } from 'listr2';
 import { SessionStore } from '../auth/session.js';
-import { parseBookReference } from '../domain/ids.js';
+import { downloadBook, type DownloadResult } from '../download/downloader.js';
 import type { HttpRetryEvent } from '../http/client.js';
-import { downloadBook, type DownloadResult } from '../service/downloader.js';
-import { parseIllustrationMap, type IllustrationMap } from '../service/illustrations.js';
+import { parseIllustrationMap, type IllustrationMap } from '../illustrations/layout.js';
 import { Wenku8Client } from '../site/client.js';
 import { userDownloadsDirectory, userWorkspaceDirectory } from '../storage/paths.js';
+import { parseBookReference } from './args.js';
 import { networkOptions } from './program.js';
 import {
   formatHttpRetry,

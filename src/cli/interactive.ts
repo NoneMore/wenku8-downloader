@@ -1,7 +1,12 @@
 import { input, select } from '@inquirer/prompts';
-import type { BookSummary } from '../domain/book.js';
-import { parseBookReference } from '../domain/ids.js';
-import { SUGOI_YEARS, TOPLISTS, isToplistSort, parseSugoiYear } from './args.js';
+import type { BookSummary } from '../book.js';
+import {
+  SUGOI_YEARS,
+  TOPLISTS,
+  isToplistSort,
+  parseBookReference,
+  parseSugoiYear,
+} from './args.js';
 import { createClient, runDownload, type DownloadCliOptions } from './download.js';
 import { checkEnvironment } from './epubcheck.js';
 import { printBookInfo, printSearchResults } from './ui.js';

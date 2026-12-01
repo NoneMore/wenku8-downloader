@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpClient } from '../http/client.js';
-import { ACCOUNT_URL, LOGIN_URL } from '../site/auth.js';
-import { CloudflareChallengeError } from '../domain/errors.js';
+import { ACCOUNT_URL, LOGIN_URL } from '../auth/pages.js';
+import { CloudflareChallengeError } from '../errors.js';
 import { loginAccount } from './login.js';
 import * as browserLogin from './browser.js';
 

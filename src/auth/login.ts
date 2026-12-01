@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
 import { HttpClient } from '../http/client.js';
-import {
-  CloudflareChallengeError,
-  HttpStatusError,
-  NonRetryableHttpError,
-} from '../domain/errors.js';
+import { CloudflareChallengeError, HttpStatusError, NonRetryableHttpError } from '../errors.js';
 import {
   ACCOUNT_URL,
   LOGIN_URL,
@@ -15,7 +11,7 @@ import {
   isVerificationPage,
   loginFailure,
   parseLoginForm,
-} from '../site/auth.js';
+} from './pages.js';
 import type { AccountSession } from './session.js';
 import type { ProxyOptions } from '../http/proxy.js';
 

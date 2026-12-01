@@ -4,8 +4,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { stableId } from '../domain/ids.js';
-import type { IllustrationInspectionReport } from '../service/illustration-inspection.js';
+import { stableId } from '../hash.js';
+import type { IllustrationInspectionReport } from '../illustrations/inspect.js';
 
 const directories: string[] = [];
 afterEach(async () => {

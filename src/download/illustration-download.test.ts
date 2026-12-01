@@ -6,12 +6,12 @@ import { promisify } from 'node:util';
 import { load } from 'cheerio';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { IllustrationMap } from './illustrations.js';
+import type { IllustrationMap } from '../illustrations/layout.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { parseBookDetails, parseCatalogue, parseChapter } from '../site/parser.js';
 import { Wenku8Client } from '../site/client.js';
 import { downloadBook, type DownloadOptions } from './downloader.js';
-import { inspectIllustrations } from './illustration-inspection.js';
+import { inspectIllustrations } from '../illustrations/inspect.js';
 
 const directories: string[] = [];
 afterEach(async () => {

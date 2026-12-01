@@ -14,7 +14,7 @@ import { CookieJar } from 'tough-cookie';
 import iconv from 'iconv-lite';
 import { HttpClient } from './client.js';
 import { resolveProxy, validateProxy } from './proxy.js';
-import { NonRetryableHttpError } from '../domain/errors.js';
+import { NonRetryableHttpError } from '../errors.js';
 import { userConfigDirectory } from '../storage/paths.js';
 
 const execFileAsync = promisify(execFile);

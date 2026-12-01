@@ -8,8 +8,8 @@ import { load } from 'cheerio';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { create } from 'xmlbuilder2';
-import type { Book } from '../domain/book.js';
-import { sha256 } from '../domain/ids.js';
+import type { Book } from '../book.js';
+import { sha256 } from '../hash.js';
 import { EpubBuilder } from './builder.js';
 
 const execFileAsync = promisify(execFile);
@@ -41,9 +41,6 @@ describe('EpubBuilder', () => {
           relativePath: 'image.jpg',
           mediaType: 'image/jpeg',
           sha256: sha256(image),
-          bytes: image.byteLength,
-          width: 8,
-          height: 8,
           role: 'cover',
         },
       ],

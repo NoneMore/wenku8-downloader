@@ -1,11 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import sharp from 'sharp';
-import type { Asset } from '../domain/book.js';
-import { CloudflareChallengeError } from '../domain/errors.js';
-import { sha256, stableId } from '../domain/ids.js';
+import type { Asset } from '../book.js';
+import { CloudflareChallengeError } from '../errors.js';
+import { sha256, stableId } from '../hash.js';
 import type { HttpClient } from '../http/client.js';
-import { isChallengePage } from '../site/auth.js';
+import { isChallengePage } from '../auth/pages.js';
 import { isMissingFile, type BookWorkspace } from '../storage/workspace.js';
 
 export class ImageStore {
@@ -44,9 +43,6 @@ export class ImageStore {
             relativePath,
             mediaType: normalized.mediaType,
             sha256: digest,
-            bytes: normalized.data.byteLength,
-            ...(normalized.width ? { width: normalized.width } : {}),
-            ...(normalized.height ? { height: normalized.height } : {}),
             role,
           },
           relativePath,
@@ -77,9 +73,6 @@ export class ImageStore {
       relativePath,
       mediaType: mediaTypeFor(metadata.format),
       sha256: sha256(data),
-      bytes: data.byteLength,
-      ...(metadata.width ? { width: metadata.width } : {}),
-      ...(metadata.height ? { height: metadata.height } : {}),
       role,
     };
   }
@@ -89,12 +82,11 @@ async function normalizeImage(input: Uint8Array): Promise<{
   data: Uint8Array;
   extension: string;
   mediaType: string;
-  width?: number;
-  height?: number;
 }> {
   const pipeline = sharp(input, { animated: true, failOn: 'error' });
   const metadata = await pipeline.metadata();
-  if (!metadata.format || !metadata.width || !metadata.height) throw new Error('响应不是可解码的图片');
+  if (!metadata.format || !metadata.width || !metadata.height)
+    throw new Error('响应不是可解码的图片');
 
   let data = input;
   let format = metadata.format;
@@ -106,8 +98,6 @@ async function normalizeImage(input: Uint8Array): Promise<{
     data,
     extension: format === 'jpeg' ? 'jpg' : format,
     mediaType: mediaTypeFor(format),
-    width: metadata.width,
-    height: metadata.height,
   };
 }
 
@@ -116,8 +106,4 @@ function mediaTypeFor(format?: string): string {
   if (format === 'png') return 'image/png';
   if (format === 'gif') return 'image/gif';
   throw new Error(`不支持的图片格式：${format ?? 'unknown'}`);
-}
-
-export function epubImageName(asset: Asset): string {
-  return path.basename(asset.relativePath);
 }

@@ -6,8 +6,8 @@ import {
   parsePackedChapter,
   parseSearchResults,
   parseSugoiResults,
+  packedChapterIds,
 } from './parser.js';
-import { packedChapterIds } from './client.js';
 
 describe('Wenku8 parser', () => {
   it('parses details without depending on child indexes', () => {

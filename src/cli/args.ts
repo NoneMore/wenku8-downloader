@@ -41,3 +41,12 @@ export function parsePositiveInteger(value: string): number {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error(`必须是正整数：${value}`);
   return number;
 }
+
+export function parseBookReference(value: string): number {
+  const normalized = value.trim();
+  if (/^\d+$/.test(normalized)) return Number(normalized);
+
+  const match = /wenku8\.net\/book\/(\d+)\.htm(?:[?#].*)?$/i.exec(normalized);
+  if (!match?.[1]) throw new Error(`无法识别小说 ID 或 URL：${value}`);
+  return Number(match[1]);
+}

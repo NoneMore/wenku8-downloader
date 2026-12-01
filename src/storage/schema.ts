@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import type { Chapter } from '../domain/book.js';
+import type { Chapter } from '../book.js';
 
-export const taskStateSchema = z.enum(['pending', 'running', 'complete', 'failed']);
+const taskStateSchema = z.enum(['pending', 'running', 'complete', 'failed']);
 
-export const resourceSchema = z.object({
+const resourceSchema = z.object({
   key: z.string(),
   kind: z.enum(['detail', 'catalogue', 'chapter', 'image', 'cover', 'epub']),
   sourceUrl: z.string().optional(),

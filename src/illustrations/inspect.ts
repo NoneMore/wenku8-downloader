@@ -1,14 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import type { Chapter } from '../domain/book.js';
-import { sha256 } from '../domain/ids.js';
+import type { Chapter } from '../book.js';
+import { sha256 } from '../hash.js';
 import { parseCatalogue } from '../site/parser.js';
 import { chapterSchema } from '../storage/schema.js';
 import { isMissingFile, readManifest } from '../storage/workspace.js';
-import { detectIllustrationMarker, type IllustrationLocation } from './illustrations.js';
+import { detectIllustrationMarker, type IllustrationLocation } from './layout.js';
 
-export type InspectionCode =
+type InspectionCode =
   | 'WORKSPACE_MISSING'
   | 'MANIFEST_INVALID'
   | 'CATALOGUE_INVALID'
@@ -24,17 +24,17 @@ export type InspectionCode =
 
 type ChapterLocation = Omit<IllustrationLocation, 'blockIndex'>;
 
-export interface InspectionDiagnostic extends Partial<IllustrationLocation> {
+interface InspectionDiagnostic extends Partial<IllustrationLocation> {
   code: InspectionCode;
 }
 
-export interface InspectedMarker extends IllustrationLocation {
+interface InspectedMarker extends IllustrationLocation {
   kind: 'symbol' | 'url';
   marker: string;
   sourceUrl?: string;
 }
 
-export interface InspectedImage extends IllustrationLocation {
+interface InspectedImage extends IllustrationLocation {
   sourceUrl: string | null;
   relativePath: string | null;
   assetSha256: string | null;
@@ -235,7 +235,11 @@ function resolveInside(directory: string, relative: string): string | undefined 
   const target = path.resolve(directory, relative);
   const relativePath = path.relative(directory, target);
   if (relativePath === '') return target;
-  if (path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
+  if (
+    path.isAbsolute(relativePath) ||
+    relativePath === '..' ||
+    relativePath.startsWith(`..${path.sep}`)
+  ) {
     return undefined;
   }
   return target;

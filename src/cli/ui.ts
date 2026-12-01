@@ -1,10 +1,10 @@
 import color from 'yoctocolors';
 import boxen from 'boxen';
-import type { Book, BookSummary } from '../domain/book.js';
+import type { Book, BookSummary } from '../book.js';
 import type { HttpRetryEvent } from '../http/client.js';
-import type { ProgressEvent } from '../service/downloader.js';
-import type { IllustrationReport } from '../service/illustrations.js';
-import type { IllustrationInspectionReport } from '../service/illustration-inspection.js';
+import type { ProgressEvent } from '../download/downloader.js';
+import type { IllustrationReport } from '../illustrations/layout.js';
+import type { IllustrationInspectionReport } from '../illustrations/inspect.js';
 import type { Wenku8Client } from '../site/client.js';
 
 const PHASE_LABELS: Record<ProgressEvent['phase'], string> = {
@@ -150,10 +150,6 @@ export function printHttpStats(client: Wenku8Client): void {
     ['HTTP 429', String(stats.http429Responses)],
     ['状态码', JSON.stringify(stats.statusCodes)],
   ])));
-}
-
-export function title(value: string): string {
-  return `${color.bold(color.cyan(value))}`;
 }
 
 function kv(rows: Array<[string, string]>): string {

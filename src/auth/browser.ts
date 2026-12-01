@@ -15,7 +15,7 @@ import {
   isAuthenticatedPage,
   loginFailure,
   parseLoginForm,
-} from '../site/auth.js';
+} from './pages.js';
 import {
   LOGIN_TIMEOUT_MS,
   verificationFailure,
@@ -25,7 +25,7 @@ import {
 } from './login.js';
 import type { AccountSession } from './session.js';
 import { resolveProxy } from '../http/proxy.js';
-import { NonRetryableHttpError } from '../domain/errors.js';
+import { NonRetryableHttpError } from '../errors.js';
 
 interface BrowserLoginOptions extends LoginOptions {
   createContext?: (

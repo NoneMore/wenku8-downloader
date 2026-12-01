@@ -1,11 +1,7 @@
 import PQueue from 'p-queue';
 import { CookieJar } from 'tough-cookie';
 import { Agent, ProxyAgent } from 'undici';
-import {
-  CloudflareChallengeError,
-  HttpStatusError,
-  NonRetryableHttpError,
-} from '../domain/errors.js';
+import { CloudflareChallengeError, HttpStatusError, NonRetryableHttpError } from '../errors.js';
 import { resolveProxy, validateProxy, type ProxyOptions } from './proxy.js';
 
 const DEFAULT_USER_AGENT =

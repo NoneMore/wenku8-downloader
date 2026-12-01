@@ -1,18 +1,22 @@
 import { readFile } from 'node:fs/promises';
-import { ImageStore } from '../assets/image-store.js';
-import type { Asset, Book, Chapter, Volume } from '../domain/book.js';
+import { ImageStore } from './image-store.js';
+import type { Asset, Book, Chapter, Volume } from '../book.js';
 import {
   CopyrightUnavailableError,
   errorMessage,
   IncompleteBookError,
   isAuthenticationError,
   NonRetryableHttpError,
-} from '../domain/errors.js';
-import { sha256 } from '../domain/ids.js';
+} from '../errors.js';
+import { sha256 } from '../hash.js';
 import { EpubBuilder } from '../epub/builder.js';
-import { isCopyrightUnavailable } from '../site/client.js';
 import type { Wenku8Client } from '../site/client.js';
-import { parseBookDetails, parseCatalogue, type BookDetails } from '../site/parser.js';
+import {
+  isCopyrightUnavailable,
+  parseBookDetails,
+  parseCatalogue,
+  type BookDetails,
+} from '../site/parser.js';
 import { outputEpubPath } from '../storage/paths.js';
 import { chapterSchema } from '../storage/schema.js';
 import { BookWorkspace } from '../storage/workspace.js';
@@ -21,7 +25,7 @@ import {
   verifyIllustrationAssets,
   type IllustrationMap,
   type IllustrationReport,
-} from './illustrations.js';
+} from '../illustrations/layout.js';
 
 export interface DownloadOptions {
   workDirectory: string;

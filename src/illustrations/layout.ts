@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Book, Chapter, ContentBlock, ImageBlock, Volume } from '../domain/book.js';
+import type { Book, Chapter, ContentBlock, ImageBlock, Volume } from '../book.js';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const coordinate = z.strictObject({
@@ -53,7 +53,7 @@ export function parseIllustrationMap(value: unknown): IllustrationMap {
   );
 }
 
-export type IllustrationMarker =
+type IllustrationMarker =
   | { kind: 'symbol'; marker: string }
   | { kind: 'url'; marker: string; sourceUrl: string }
   | { kind: 'fragment' };
@@ -103,7 +103,7 @@ export interface IllustrationReport {
   fragments: IllustrationLocation[];
 }
 
-export interface LocatedIllustrations {
+interface LocatedIllustrations {
   book: Book;
   report: IllustrationReport;
 }

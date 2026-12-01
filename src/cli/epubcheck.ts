@@ -14,10 +14,7 @@ export async function runEpubCheck(file: string): Promise<void> {
   });
 }
 
-export async function commandAvailable(
-  command: string,
-  args: string[] = ['--version'],
-): Promise<boolean> {
+async function commandAvailable(command: string, args: string[] = ['--version']): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: 'ignore' });
     child.once('error', () => resolve(false));

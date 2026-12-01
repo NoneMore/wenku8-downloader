@@ -1,4 +1,4 @@
-export type TextBlock = {
+type TextBlock = {
   type: 'paragraph' | 'heading' | 'note';
   text: string;
   level?: number | undefined;
@@ -11,7 +11,7 @@ export type ImageBlock = {
   alt: string;
 };
 
-export type SeparatorBlock = { type: 'separator' };
+type SeparatorBlock = { type: 'separator' };
 
 export type ContentBlock = TextBlock | ImageBlock | SeparatorBlock;
 
@@ -36,9 +36,6 @@ export interface Asset {
   relativePath: string;
   mediaType: string;
   sha256: string;
-  bytes: number;
-  width?: number;
-  height?: number;
   role: 'cover' | 'illustration';
 }
 

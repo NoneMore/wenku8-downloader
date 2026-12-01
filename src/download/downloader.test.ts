@@ -6,14 +6,14 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Wenku8Client } from '../site/client.js';
 import { parseBookDetails, parseCatalogue, type BookDetails } from '../site/parser.js';
-import type { Chapter, Volume } from '../domain/book.js';
+import type { Chapter, Volume } from '../book.js';
 import {
   AuthenticationRequiredError,
   CloudflareChallengeError,
   CopyrightUnavailableError,
   IncompleteBookError,
   NonRetryableHttpError,
-} from '../domain/errors.js';
+} from '../errors.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { manifestSchema } from '../storage/schema.js';
 import { BookWorkspace } from '../storage/workspace.js';

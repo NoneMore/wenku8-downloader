@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Book } from '../domain/book.js';
-import { errorMessage } from '../domain/errors.js';
+import type { Book } from '../book.js';
+import { errorMessage } from '../errors.js';
 import { manifestSchema, type Manifest, type ResourceRecord } from './schema.js';
 
 const MANIFEST = 'manifest.json';
@@ -19,14 +19,14 @@ export function isMissingFile(error: unknown): boolean {
 }
 
 /** What a fetch produced and what must be recorded once the resource is durable. */
-export interface FetchedResource<T> {
+interface FetchedResource<T> {
   value: T;
   relativePath?: string;
   bytes?: number;
   sha256?: string;
 }
 
-export interface ResourceTask<T> {
+interface ResourceTask<T> {
   key: string;
   kind: ResourceRecord['kind'];
   sourceUrl?: string;
@@ -34,7 +34,7 @@ export interface ResourceTask<T> {
   fetch: () => Promise<FetchedResource<T>>;
 }
 
-export interface CachedResource<T> extends ResourceTask<T> {
+interface CachedResource<T> extends ResourceTask<T> {
   /** Return the cached value, or undefined when the cached files are unusable. */
   read: (record: ResourceRecord) => Promise<T | undefined>;
 }

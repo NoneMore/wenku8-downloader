@@ -1,8 +1,8 @@
 import * as cheerio from 'cheerio';
 import { isTag, isText, type AnyNode } from 'domhandler';
-import { ParseError } from '../domain/errors.js';
-import { stableId } from '../domain/ids.js';
-import type { Book, BookSummary, Chapter, ContentBlock, Volume } from '../domain/book.js';
+import { ParseError } from '../errors.js';
+import { stableId } from '../hash.js';
+import type { Book, BookSummary, Chapter, ContentBlock, Volume } from '../book.js';
 
 const BASE_URL = 'https://www.wenku8.net';
 const DETAIL_LABELS = [
@@ -23,6 +23,16 @@ const DETAIL_LABELS = [
 ];
 
 export type BookDetails = Omit<Book, 'volumes' | 'assets'>;
+
+export function isCopyrightUnavailable(html: string): boolean {
+  return /因版权问题[^<]*不再提供/.test(html);
+}
+
+export function packedChapterIds(url: string): { bookId: string; chapterId: string } | undefined {
+  const match = /\/novel\/(?:\d+\/)?(\d+)\/(\d+)\.htm/i.exec(url);
+  if (!match?.[1] || !match[2]) return undefined;
+  return { bookId: match[1], chapterId: match[2] };
+}
 
 export function parseBookDetails(html: string, bookId: number, sourceUrl: string): BookDetails {
   const $ = cheerio.load(html, { xml: false });

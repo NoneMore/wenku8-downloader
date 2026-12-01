@@ -1,6 +1,24 @@
-import type { Asset, Book, Chapter, ContentBlock, Volume } from '../domain/book.js';
-import { epubImageName } from '../assets/image-store.js';
-import { escapeXml, xmlDocument } from './xml.js';
+import path from 'node:path';
+import type { Asset, Book, Chapter, ContentBlock, Volume } from '../book.js';
+
+export function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function xmlDocument(body: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+${body}
+`;
+}
+
+export function assetFilename(asset: Asset): string {
+  return path.basename(asset.relativePath);
+}
 
 const XHTML_OPEN =
   '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">';
@@ -26,7 +44,7 @@ export function renderCover(book: Book): string | undefined {
   if (!cover) return undefined;
   return xmlDocument(`${XHTML_OPEN}
 <head><title>封面</title><link rel="stylesheet" type="text/css" href="styles/book.css"/></head>
-<body class="cover"><section epub:type="cover"><img src="images/${escapeXml(epubImageName(cover))}" alt="${escapeXml(book.title)}"/></section></body>
+<body class="cover"><section epub:type="cover"><img src="images/${escapeXml(assetFilename(cover))}" alt="${escapeXml(book.title)}"/></section></body>
 </html>`);
 }
 
@@ -65,7 +83,7 @@ function renderBlock(block: ContentBlock, assets: Map<string, Asset>): string {
   if (block.type === 'image') {
     const asset = block.assetId ? assets.get(block.assetId) : undefined;
     if (!asset) return `<p class="missing-image">【${escapeXml(block.alt)}】</p>`;
-    return `<figure><img src="../images/${escapeXml(epubImageName(asset))}" alt="${escapeXml(block.alt)}"/></figure>`;
+    return `<figure><img src="../images/${escapeXml(assetFilename(asset))}" alt="${escapeXml(block.alt)}"/></figure>`;
   }
   if (block.type === 'heading') {
     const level = Math.min(6, Math.max(2, block.level ?? 2));

@@ -3,7 +3,7 @@ import { CookieJar } from 'tough-cookie';
 import iconv from 'iconv-lite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpClient } from '../http/client.js';
-import { ACCOUNT_URL, LOGIN_URL, SITE_ORIGIN } from '../site/auth.js';
+import { ACCOUNT_URL, LOGIN_URL, SITE_ORIGIN } from '../auth/pages.js';
 import { browserCookiesToJar, loginInBrowser } from './browser.js';
 
 const accountHtml = '<a href="/logout.php">退出</a>';

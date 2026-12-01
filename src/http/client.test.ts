@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { CookieJar } from 'tough-cookie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpClient } from './client.js';
-import { HttpStatusError } from '../domain/errors.js';
+import { HttpStatusError } from '../errors.js';
 import { verificationFailure } from '../auth/login.js';
 
 const execFileAsync = promisify(execFile);

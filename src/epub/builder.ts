@@ -3,11 +3,17 @@ import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promis
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import archiver from 'archiver';
-import type { Book, Chapter, Volume } from '../domain/book.js';
-import { validateBookCompleteness } from '../domain/validate.js';
-import { epubImageName } from '../assets/image-store.js';
-import { renderChapter, renderCover, renderNavigation, renderVolume } from './render.js';
-import { escapeXml, xmlDocument } from './xml.js';
+import type { Book, Chapter, Volume } from '../book.js';
+import { IncompleteBookError } from '../errors.js';
+import {
+  assetFilename,
+  escapeXml,
+  renderChapter,
+  renderCover,
+  renderNavigation,
+  renderVolume,
+  xmlDocument,
+} from './render.js';
 
 const BOOK_CSS = `
 html { color: #111; background: #fff; }
@@ -24,6 +30,34 @@ img { max-width: 100%; max-height: 95vh; object-fit: contain; }
 
 export interface EpubBuildOptions {
   allowMissingImages?: boolean;
+}
+
+function validateBookCompleteness(book: Book, allowMissingImages = false): void {
+  const issues: string[] = [];
+  const assets = new Map(book.assets.map((asset) => [asset.id, asset]));
+
+  if (book.volumes.length === 0) issues.push('目录中没有卷');
+  if (book.volumes.every((volume) => volume.chapters.length === 0)) issues.push('目录中没有章节');
+
+  for (const volume of book.volumes) {
+    for (const chapter of volume.chapters) {
+      if (chapter.blocks.length === 0) issues.push(`${volume.title} / ${chapter.title} 没有正文`);
+      for (const block of chapter.blocks) {
+        if (block.type !== 'image') continue;
+        if (!block.sourceUrl) {
+          issues.push(`${volume.title} / ${chapter.title} 存在无法定位来源的图片占位符`);
+        } else if (!block.assetId || !assets.has(block.assetId)) {
+          issues.push(`${volume.title} / ${chapter.title} 缺少图片 ${block.sourceUrl}`);
+        }
+      }
+    }
+  }
+
+  if (book.coverSourceUrl && (!book.coverAssetId || !assets.has(book.coverAssetId))) {
+    issues.push(`封面下载失败：${book.coverSourceUrl}`);
+  }
+
+  if (issues.length > 0 && !allowMissingImages) throw new IncompleteBookError(issues);
 }
 
 interface TextDocument {
@@ -76,7 +110,7 @@ export class EpubBuilder {
     for (const asset of book.assets) {
       await copyFile(
         path.join(workspaceDirectory, asset.relativePath),
-        path.join(packageDirectory, 'EPUB', 'images', epubImageName(asset)),
+        path.join(packageDirectory, 'EPUB', 'images', assetFilename(asset)),
       );
     }
 
@@ -117,7 +151,7 @@ function packageOpf(book: Book, textDocuments: TextDocument[], hasCover: boolean
   const assets = book.assets
     .map((asset) => {
       const properties = asset.id === book.coverAssetId ? ' properties="cover-image"' : '';
-      return `<item id="asset-${asset.id}" href="images/${escapeXml(epubImageName(asset))}" media-type="${asset.mediaType}"${properties}/>`;
+      return `<item id="asset-${asset.id}" href="images/${escapeXml(assetFilename(asset))}" media-type="${asset.mediaType}"${properties}/>`;
     })
     .join('\n    ');
   const documents = textDocuments

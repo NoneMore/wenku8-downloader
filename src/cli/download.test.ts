@@ -42,7 +42,7 @@ vi.mock('../auth/session.js', async () => {
   };
 });
 
-vi.mock('../service/downloader.js', () => ({
+vi.mock('../download/downloader.js', () => ({
   downloadBook: async (_client: unknown, _bookId: number, options: { signal: AbortSignal }) => {
     state.started = true;
     if (!state.cancelled) {

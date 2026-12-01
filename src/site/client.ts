@@ -1,13 +1,15 @@
 import iconv from 'iconv-lite';
-import type { BookSummary, Chapter, Volume } from '../domain/book.js';
-import type { BookDetails } from './parser.js';
+import type { BookSummary, Chapter, Volume } from '../book.js';
 import {
+  isCopyrightUnavailable,
   parseBookDetails,
   parseCatalogue,
   parseChapter,
   parsePackedChapter,
   parseSearchResults,
   parseSugoiResults,
+  packedChapterIds,
+  type BookDetails,
 } from './parser.js';
 import { HttpClient, type HttpClientOptions } from '../http/client.js';
 import {
@@ -16,8 +18,8 @@ import {
   CopyrightUnavailableError,
   isAuthenticationError,
   NonRetryableHttpError,
-} from '../domain/errors.js';
-import { isChallengePage, isLoginRequired } from './auth.js';
+} from '../errors.js';
+import { isChallengePage, isLoginRequired } from '../auth/pages.js';
 
 const BASE_URL = 'https://www.wenku8.net';
 
@@ -135,16 +137,6 @@ export class Wenku8Client {
   }
 }
 
-export function isCopyrightUnavailable(html: string): boolean {
-  return /因版权问题[^<]*不再提供/.test(html);
-}
-
 function isPackedFallbackChapter(html: string): boolean {
   return /<span[^>]*>\s*null\s*<\/span>/i.test(html);
-}
-
-export function packedChapterIds(url: string): { bookId: string; chapterId: string } | undefined {
-  const match = /\/novel\/(?:\d+\/)?(\d+)\/(\d+)\.htm/i.exec(url);
-  if (!match?.[1] || !match[2]) return undefined;
-  return { bookId: match[1], chapterId: match[2] };
 }

@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN npm install --global pnpm@9.15.9
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
-COPY tsconfig.json tsconfig.eslint.json eslint.config.js .prettierrc.json ./
+COPY tsconfig.json tsconfig.eslint.json eslint.config.js ./
 COPY src ./src
 RUN pnpm exec playwright install --with-deps chromium && pnpm check && pnpm prune --prod
 

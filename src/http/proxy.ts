@@ -1,6 +1,6 @@
 import { BlockList, isIP } from 'node:net';
 import { getProxyForUrl } from 'proxy-from-env';
-import { NonRetryableHttpError } from '../domain/errors.js';
+import { NonRetryableHttpError } from '../errors.js';
 
 export interface ProxyOptions {
   /** Omit to inherit the environment; false forces direct connections. */

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Wenku8Client } from './client.js';
-import { AuthenticationRequiredError, CloudflareChallengeError } from '../domain/errors.js';
-import { NonRetryableHttpError } from '../domain/errors.js';
+import { AuthenticationRequiredError, CloudflareChallengeError } from '../errors.js';
+import { NonRetryableHttpError } from '../errors.js';
 
 describe('Wenku8Client authentication failures', () => {
   const chapter = {

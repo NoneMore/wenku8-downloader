@@ -3,11 +3,15 @@ import { input, password } from '@inquirer/prompts';
 import type { Command } from 'commander';
 import { LOGIN_TIMEOUT_MS, loginAccount } from '../auth/login.js';
 import { SessionStore, sessionPath } from '../auth/session.js';
-import { parseBookReference } from '../domain/ids.js';
-import { inspectIllustrations, inspectionExitCode } from '../service/illustration-inspection.js';
+import { inspectIllustrations, inspectionExitCode } from '../illustrations/inspect.js';
 import { userConfigDirectory } from '../storage/paths.js';
 import { readManifest } from '../storage/workspace.js';
-import { parsePositiveInteger, parseSugoiYear, parseToplistSort } from './args.js';
+import {
+  parseBookReference,
+  parsePositiveInteger,
+  parseSugoiYear,
+  parseToplistSort,
+} from './args.js';
 import {
   DEFAULT_OUTPUT_DIRECTORY,
   DEFAULT_WORK_DIRECTORY,
@@ -134,20 +138,16 @@ export function registerCommands(): void {
       else printBookInfo(book);
     });
 
-  const addDownloadCommand = (name: 'download' | 'resume'): Command =>
-    withDownloadOptions(
-      program
-        .command(name)
-        .description(name === 'download' ? '下载小说并生成 EPUB' : '继续未完成的下载')
-        .argument('<book>', '小说 ID 或详情页 URL'),
-    ).action(async (reference: string, options: DownloadCliOptions) => {
-      await runDownload(reference, options);
-    });
-
-  addDownloadCommand('download')
-    .option('--relocate-illustrations', '恢复完整图片 URL 标记并报告未定位插图')
-    .option('--illustration-map <file>', '按核验过的本地映射移动插图，同时恢复明确 URL');
-  addDownloadCommand('resume');
+  withDownloadOptions(
+    program
+      .command('download')
+      .description('下载小说并生成 EPUB，已有工作区会自动续传')
+      .argument('<book>', '小说 ID 或详情页 URL')
+      .option('--relocate-illustrations', '恢复完整图片 URL 标记并报告未定位插图')
+      .option('--illustration-map <file>', '按核验过的本地映射移动插图，同时恢复明确 URL'),
+  ).action(async (reference: string, options: DownloadCliOptions) => {
+    await runDownload(reference, options);
+  });
 
   program
     .command('illustrations')
