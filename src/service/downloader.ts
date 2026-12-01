@@ -9,7 +9,6 @@ import {
   NonRetryableHttpError,
 } from '../domain/errors.js';
 import { sha256 } from '../domain/ids.js';
-import { applyIllustrationLayout, type IllustrationMap } from '../domain/illustration-layout.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { isCopyrightUnavailable } from '../site/client.js';
 import type { Wenku8Client } from '../site/client.js';
@@ -17,14 +16,19 @@ import { parseBookDetails, parseCatalogue, type BookDetails } from '../site/pars
 import { outputEpubPath } from '../storage/paths.js';
 import { chapterSchema } from '../storage/schema.js';
 import { BookWorkspace } from '../storage/workspace.js';
-import { prepareIllustrationLayout, type IllustrationLayoutReport } from './illustration-layout.js';
+import {
+  locateIllustrations,
+  verifyIllustrationAssets,
+  type IllustrationMap,
+  type IllustrationReport,
+} from './illustrations.js';
 
 export interface DownloadOptions {
   workDirectory: string;
   outputDirectory: string;
   allowMissingImages?: boolean;
-  relocateIllustrations?: boolean;
-  illustrationMap?: IllustrationMap;
+  /** Optional illustration relocation; omit it to keep plain downloads unaware of layout. */
+  illustrations?: { map?: IllustrationMap };
   /**
    * Cancels pending network work. EPUB assembly is the final, non-cancellable
    * step: once it starts, the build runs to completion and the download still
@@ -48,7 +52,7 @@ export interface DownloadResult {
   book: Book;
   epubPath: string;
   workspaceDirectory: string;
-  illustrationLayout?: IllustrationLayoutReport;
+  illustration?: IllustrationReport;
 }
 
 type EmitProgress = (event: ProgressEvent) => void;
@@ -82,21 +86,23 @@ export async function downloadBook(
   signal?.throwIfAborted();
 
   let book: Book = { ...details, volumes, assets: [] };
-  const layout =
-    options.relocateIllustrations || options.illustrationMap !== undefined
-      ? prepareIllustrationLayout(book, options.illustrationMap)
-      : undefined;
-  if (layout) book = layout.book;
+  const illustrations = options.illustrations;
+  // Move images before asset download so every relocated URL is acquired;
+  // mapped payloads can only be verified once the assets exist.
+  const illustration = illustrations ? locateIllustrations(book, illustrations.map) : undefined;
+  if (illustration) book = illustration.book;
 
   book = await downloadAssets(new ImageStore(client.http, workspace), book, emit, signal);
 
-  if (layout) {
-    if (layout.plan.entries.length > 0) book = applyIllustrationLayout(book, layout.plan);
-    await workspace.writeJson('illustration-layout.json', layout.report);
+  if (illustration && illustrations?.map) {
+    verifyIllustrationAssets(book, illustrations.map);
+  }
+  if (illustration) {
+    await workspace.writeJson('illustration-layout.json', illustration.report);
     emit({
       phase: 'images',
       kind: 'info',
-      message: `插图布局：恢复 ${layout.report.counts.recoveredUrls}，映射 ${layout.report.counts.appliedMappings}，未映射 ${layout.report.counts.unresolvedSymbols}，URL 碎片 ${layout.report.counts.legacyUrlFragments}`,
+      message: `插图布局：恢复 ${illustration.report.restoredUrls}，映射 ${illustration.report.appliedMappings}，未映射 ${illustration.report.unresolvedMarkers.length}，URL 碎片 ${illustration.report.fragments.length}`,
     });
   }
 
@@ -111,7 +117,7 @@ export async function downloadBook(
     book,
     epubPath,
     workspaceDirectory: workspace.directory,
-    ...(layout ? { illustrationLayout: layout.report } : {}),
+    ...(illustration ? { illustration: illustration.report } : {}),
   };
 }
 

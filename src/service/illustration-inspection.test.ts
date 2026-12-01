@@ -3,7 +3,6 @@ import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chapterSha256 } from '../domain/illustration-layout.js';
 import { sha256 } from '../domain/ids.js';
 import { parseCatalogue, parsePackedChapter } from '../site/parser.js';
 import { BookWorkspace } from '../storage/workspace.js';
@@ -78,8 +77,8 @@ async function snapshot(directory: string, prefix = ''): Promise<unknown[]> {
 }
 
 describe('offline illustration inspection', () => {
-  it('uses source coordinates and actual bytes without session, network, workspace writes or derived chapter input', async () => {
-    const { root, workspace, body, image } = await fixture();
+  it('reports source markers and actual image bytes without session, network or workspace writes', async () => {
+    const { root, workspace, body, gallery, image, imageUrl } = await fixture();
     await workspace.writeJson('book.json', {
       volumes: [{ chapters: [{ blocks: [{ type: 'paragraph', text: '（插图999）' }] }] }],
       assets: [],
@@ -90,28 +89,47 @@ describe('offline illustration inspection', () => {
     const report = await inspectIllustrations(42, root);
     expect(report.status).toBe('complete');
     expect(inspectionExitCode(report)).toBe(0);
-    expect(report.counts).toEqual({
-      chaptersExpected: 2,
-      chaptersInspected: 2,
-      symbolMarkers: 1,
-      urlMarkers: 1,
-      imageCandidates: 2,
-      availableImages: 2,
-      legacyUrlFragments: 0,
-    });
-    expect(report.markers[0]).toEqual({
-      kind: 'symbol',
-      chapterUrl: body.sourceUrl,
-      chapterSha256: chapterSha256(body),
-      blockIndex: 1,
-      marker: ' （插图001） ',
-    });
-    expect(report.images.map((item) => item.blockIndex)).toEqual([0, 1]);
-    expect(report.images[0]).toMatchObject({
-      assetSha256: sha256(image),
-      relativePath: 'assets/images/test.png',
-      availability: 'available',
-    });
+    expect(report.counts).toEqual({ chaptersExpected: 2, chaptersInspected: 2 });
+    expect(report.markers).toEqual([
+      {
+        volumeTitle: '合成卷',
+        chapterTitle: '合成正文',
+        chapterUrl: body.sourceUrl,
+        blockIndex: 1,
+        kind: 'symbol',
+        marker: ' （插图001） ',
+      },
+      {
+        volumeTitle: '合成卷',
+        chapterTitle: '合成正文',
+        chapterUrl: body.sourceUrl,
+        blockIndex: 2,
+        kind: 'url',
+        marker: '[IMG]https://example.test/url.jpg?x=%2f[/IMG]',
+        sourceUrl: 'https://example.test/url.jpg?x=%2f',
+      },
+    ]);
+    expect(report.images).toEqual([
+      {
+        volumeTitle: '合成卷',
+        chapterTitle: '合成插图',
+        chapterUrl: gallery.sourceUrl,
+        blockIndex: 0,
+        sourceUrl: imageUrl,
+        relativePath: 'assets/images/test.png',
+        assetSha256: sha256(image),
+      },
+      {
+        volumeTitle: '合成卷',
+        chapterTitle: '合成插图',
+        chapterUrl: gallery.sourceUrl,
+        blockIndex: 1,
+        sourceUrl: imageUrl,
+        relativePath: 'assets/images/test.png',
+        assetSha256: sha256(image),
+      },
+    ]);
+    expect(report.diagnostics).toEqual([]);
     expect(JSON.stringify(report)).not.toContain('绝不能出现在');
     expect(JSON.stringify(report)).not.toContain('999');
     expect(await snapshot(workspace.directory)).toEqual(before);
@@ -163,13 +181,12 @@ describe('offline illustration inspection', () => {
     const report = await inspectIllustrations(42, root);
     expect(report.status).toBe('error');
     expect(inspectionExitCode(report)).toBe(1);
-    expect(report.chapters).toEqual([]);
     expect(report.markers).toEqual([]);
     expect(report.images).toEqual([]);
     const expected =
-      scenario === 'missing-workspace'
+      scenario === 'missing-workspace' || scenario === 'missing-manifest'
         ? 'WORKSPACE_MISSING'
-        : scenario.includes('manifest')
+        : scenario === 'bad-manifest'
           ? 'MANIFEST_INVALID'
           : scenario === 'book-id'
             ? 'BOOK_ID_MISMATCH'
@@ -267,10 +284,11 @@ describe('offline illustration inspection', () => {
     expect(report.diagnostics.map((item) => item.code)).toContain(code);
     if (scenario.startsWith('image-')) {
       expect(report.images.every((item) => item.assetSha256 === null)).toBe(true);
-      expect(report.counts.availableImages).toBe(0);
     }
     if (scenario === 'fragment') {
-      expect(report.counts.legacyUrlFragments).toBe(2);
+      expect(report.diagnostics.filter((item) => item.code === 'LEGACY_URL_FRAGMENT')).toHaveLength(
+        2,
+      );
       expect(JSON.stringify(report.diagnostics)).not.toContain('?size=large');
     }
   });
@@ -281,7 +299,7 @@ describe('offline illustration inspection', () => {
     await workspace.writeJson(`chapters/${body.id}.json`, body);
     let report = await inspectIllustrations(42, root);
     expect(report.status).toBe('complete');
-    expect(report.counts.symbolMarkers).toBe(0);
+    expect(report.markers).toEqual([]);
     expect(report.counts.chaptersInspected).toBe(2);
     for (const resource of Object.values(workspace.snapshot().resources)) {
       if (resource.kind === 'chapter')
@@ -291,18 +309,5 @@ describe('offline illustration inspection', () => {
     expect(report.status).toBe('partial');
     expect(report.counts.chaptersInspected).toBe(0);
     expect(report.counts.chaptersExpected).toBe(2);
-  });
-
-  it('can locate an existing image from optional asset hints without using book.json chapters', async () => {
-    const { root, workspace, imageUrl, image } = await fixture();
-    const manifest = workspace.snapshot();
-    delete manifest.resources['illustration:test'];
-    await workspace.writeJson('manifest.json', manifest);
-    await workspace.writeJson('book.json', {
-      assets: [{ sourceUrl: imageUrl, relativePath: 'assets/images/test.png' }],
-    });
-    const report = await inspectIllustrations(42, root);
-    expect(report.status).toBe('complete');
-    expect(report.images[0]!.assetSha256).toBe(sha256(image));
   });
 });

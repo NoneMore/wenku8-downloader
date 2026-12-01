@@ -140,20 +140,20 @@ describe('offline illustrations CLI', () => {
     expect(complete.stderr).toBe('');
     const report = JSON.parse(complete.stdout) as IllustrationInspectionReport;
     expect(Object.keys(report).sort()).toEqual(
-      [
-        'version',
-        'bookId',
-        'status',
-        'counts',
-        'chapters',
-        'markers',
-        'images',
-        'diagnostics',
-      ].sort(),
+      ['bookId', 'status', 'counts', 'markers', 'images', 'diagnostics'].sort(),
     );
     expect(report.status).toBe('complete');
-    expect(report.counts.symbolMarkers).toBe(1);
-    expect(report.counts.legacyUrlFragments).toBe(0);
+    expect(report.counts).toEqual({ chaptersExpected: 1, chaptersInspected: 1 });
+    expect(report.markers).toEqual([
+      {
+        volumeTitle: '正文',
+        chapterTitle: '合成章',
+        chapterUrl,
+        blockIndex: 1,
+        kind: 'symbol',
+        marker: '（插图001）',
+      },
+    ]);
     expect(report.diagnostics).toEqual([]);
     expect(complete.stdout).not.toContain('正文不得');
     expect(await readFile(path.join(directory, 'manifest.json'), 'utf8')).toBe(before);

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { load } from 'cheerio';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { IllustrationMap } from '../domain/illustration-layout.js';
+import type { IllustrationMap } from './illustrations.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { parseBookDetails, parseCatalogue, parseChapter } from '../site/parser.js';
 import { Wenku8Client } from '../site/client.js';
@@ -62,24 +62,20 @@ async function fixture() {
   const target = report.markers.find((item) => item.kind === 'symbol')!;
   const source = report.images[0]!;
   const map: IllustrationMap = {
-    version: 1,
     bookId: 42,
     entries: [
       {
         target: {
           chapterUrl: target.chapterUrl,
-          chapterSha256: target.chapterSha256,
           blockIndex: target.blockIndex,
           marker: target.marker,
         },
         image: {
           chapterUrl: source.chapterUrl,
-          chapterSha256: source.chapterSha256,
           blockIndex: source.blockIndex,
           sourceUrl: source.sourceUrl!,
           assetSha256: source.assetSha256!,
         },
-        evidence: { reference: '合成排版参考' },
       },
     ],
   };
@@ -102,8 +98,11 @@ describe('illustration download integration', () => {
       type: 'paragraph',
       text: '（插图001）',
     });
+    await expect(
+      readFile(path.join(first.workspaceDirectory, 'illustration-layout.json')),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
     chapters.mockClear();
-    const result = await download({ ...options, illustrationMap: map });
+    const result = await download({ ...options, illustrations: { map } });
     expect(chapters).not.toHaveBeenCalled();
     expect(bytes).toHaveBeenCalledTimes(2);
     expect(bytes.mock.calls[1]![0]).toBe(urlMarkerImage);
@@ -141,25 +140,24 @@ describe('illustration download integration', () => {
     const layoutPath = path.join(result.workspaceDirectory, 'illustration-layout.json');
     const layoutText = await readFile(layoutPath, 'utf8');
     const layout = JSON.parse(layoutText) as {
-      counts: unknown;
-      sourceSnapshotSha256: string;
-      mapSha256: string;
+      restoredUrls: number;
+      appliedMappings: number;
+      unresolvedMarkers: unknown[];
+      fragments: unknown[];
     };
-    expect(layout.counts).toEqual({
-      recoveredUrls: 1,
+    expect(layout).toMatchObject({
+      restoredUrls: 1,
       appliedMappings: 1,
-      unresolvedSymbols: 1,
-      legacyUrlFragments: 0,
+      unresolvedMarkers: [{ blockIndex: 4, marker: '（插图002）' }],
+      fragments: [],
     });
-    expect(layout.sourceSnapshotSha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(layout.mapSha256).toMatch(/^[a-f0-9]{64}$/);
     if (process.env.CI_EPUBCHECK === '1') {
       const run = promisify(execFile);
       if (process.env.EPUBCHECK_JAR)
         await run('java', ['-jar', process.env.EPUBCHECK_JAR, result.epubPath]);
       else await run('epubcheck', [result.epubPath]);
     }
-    const repeated = await download({ ...options, illustrationMap: map });
+    const repeated = await download({ ...options, illustrations: { map } });
     expect(repeated.book.volumes).toEqual(result.book.volumes);
     expect(repeated.book.assets).toHaveLength(result.book.assets.length);
     expect(repeated.book.assets).toEqual(expect.arrayContaining(result.book.assets));
@@ -193,7 +191,7 @@ describe('illustration download integration', () => {
         bytes.mockRejectedValue(new Error('Unavailable synthetic image'));
       } else if (scenario === 'changed-chapter') {
         const chapter = structuredClone(first.book.volumes[0]!.chapters[0]!);
-        chapter.blocks.push({ type: 'paragraph', text: '合成改版' });
+        chapter.blocks.unshift({ type: 'paragraph', text: '合成改版' });
         await writeFile(
           path.join(first.workspaceDirectory, 'chapters', `${chapter.id}.json`),
           JSON.stringify(chapter),
@@ -201,7 +199,7 @@ describe('illustration download integration', () => {
       } else map.entries.push(structuredClone(map.entries[0]!));
       build.mockClear();
       await expect(
-        download({ ...options, illustrationMap: map, allowMissingImages: true }),
+        download({ ...options, illustrations: { map }, allowMissingImages: true }),
       ).rejects.toThrow(/插图映射校验失败/);
       expect(build).not.toHaveBeenCalled();
       expect(await readFile(bookPath, 'utf8')).toBe(previousBook);
@@ -223,7 +221,7 @@ describe('illustration download integration', () => {
         ? Promise.reject(new Error('Unavailable inline image'))
         : original(url, ...args),
     );
-    await expect(download({ ...options, relocateIllustrations: true })).rejects.toThrow(/缺少图片/);
+    await expect(download({ ...options, illustrations: {} })).rejects.toThrow(/缺少图片/);
     expect(await readFile(first.epubPath)).toEqual(previousEpub);
     expect(await readFile(bookPath, 'utf8')).not.toBe(previousBook);
     const attemptedBook = JSON.parse(await readFile(bookPath, 'utf8')) as typeof first.book;
@@ -234,15 +232,15 @@ describe('illustration download integration', () => {
     });
     const attemptedLayout = JSON.parse(
       await readFile(path.join(first.workspaceDirectory, 'illustration-layout.json'), 'utf8'),
-    ) as { mode: string; counts: { recoveredUrls: number } };
-    expect(attemptedLayout).toMatchObject({ mode: 'references', counts: { recoveredUrls: 1 } });
+    ) as { restoredUrls: number; appliedMappings: number };
+    expect(attemptedLayout).toMatchObject({ restoredUrls: 1, appliedMappings: 0 });
     const manifest = JSON.parse(
       await readFile(path.join(first.workspaceDirectory, 'manifest.json'), 'utf8'),
     ) as { resources: { epub: { state: string } } };
     expect(manifest.resources.epub.state).toBe('failed');
     const result = await download({
       ...options,
-      relocateIllustrations: true,
+      illustrations: {},
       allowMissingImages: true,
     });
     const text = await readFile(

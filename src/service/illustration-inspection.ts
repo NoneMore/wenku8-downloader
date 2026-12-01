@@ -1,16 +1,14 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { z } from 'zod';
 import type { Chapter } from '../domain/book.js';
-import { chapterSha256, type SourceCoordinate } from '../domain/illustration-layout.js';
 import { sha256 } from '../domain/ids.js';
-import { detectIllustrationMarker } from '../site/illustrations.js';
 import { parseCatalogue } from '../site/parser.js';
-import { chapterSchema, manifestSchema } from '../storage/schema.js';
-import { isMissingFile } from '../storage/workspace.js';
+import { chapterSchema } from '../storage/schema.js';
+import { isMissingFile, readManifest } from '../storage/workspace.js';
+import { detectIllustrationMarker, type IllustrationLocation } from './illustrations.js';
 
-type InspectionCode =
+export type InspectionCode =
   | 'WORKSPACE_MISSING'
   | 'MANIFEST_INVALID'
   | 'CATALOGUE_INVALID'
@@ -24,79 +22,55 @@ type InspectionCode =
   | 'IMAGE_FILE_INVALID'
   | 'LEGACY_URL_FRAGMENT';
 
-interface InspectionDiagnostic {
+type ChapterLocation = Omit<IllustrationLocation, 'blockIndex'>;
+
+export interface InspectionDiagnostic extends Partial<IllustrationLocation> {
   code: InspectionCode;
-  chapterUrl?: string;
-  blockIndex?: number;
 }
 
-type MarkerRecord = SourceCoordinate &
-  ({ kind: 'symbol'; marker: string } | { kind: 'url'; marker: string; sourceUrl: string });
+export interface InspectedMarker extends IllustrationLocation {
+  kind: 'symbol' | 'url';
+  marker: string;
+  sourceUrl?: string;
+}
 
-interface ImageRecord extends SourceCoordinate {
+export interface InspectedImage extends IllustrationLocation {
   sourceUrl: string | null;
-  availability: 'available' | 'unavailable';
   relativePath: string | null;
   assetSha256: string | null;
 }
 
 export interface IllustrationInspectionReport {
-  version: 1;
   bookId: number;
   status: 'complete' | 'partial' | 'error';
   counts: {
     chaptersExpected: number | null;
     chaptersInspected: number;
-    symbolMarkers: number;
-    urlMarkers: number;
-    imageCandidates: number;
-    availableImages: number;
-    legacyUrlFragments: number;
   };
-  chapters: Array<{
-    volumeIndex: number;
-    volumeTitle: string;
-    chapterUrl: string;
-    chapterTitle: string;
-    chapterSha256: string;
-  }>;
-  markers: MarkerRecord[];
-  images: ImageRecord[];
+  markers: InspectedMarker[];
+  images: InspectedImage[];
   diagnostics: InspectionDiagnostic[];
 }
 
-const assetHintsSchema = z.object({
-  assets: z.array(z.object({ sourceUrl: z.string(), relativePath: z.string() })),
-});
-
-function within(directory: string, target: string): boolean {
-  const relative = path.relative(directory, target);
-  return (
-    relative === '' ||
-    (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
-  );
+interface ImageInspection {
+  relativePath: string | null;
+  assetSha256: string | null;
+  code?: InspectionCode;
 }
 
-// Reads never go through BookWorkspace.open(), which persists a manifest even for existing books.
+/**
+ * Inspect the cached source chapters and downloaded images of a workspace
+ * without changing anything: no network, no manifest writes, no source edits.
+ */
 export async function inspectIllustrations(
   bookId: number,
   workDirectory: string,
 ): Promise<IllustrationInspectionReport> {
   const directory = path.resolve(workDirectory, String(bookId));
   const report: IllustrationInspectionReport = {
-    version: 1,
     bookId,
     status: 'complete',
-    counts: {
-      chaptersExpected: null,
-      chaptersInspected: 0,
-      symbolMarkers: 0,
-      urlMarkers: 0,
-      imageCandidates: 0,
-      availableImages: 0,
-      legacyUrlFragments: 0,
-    },
-    chapters: [],
+    counts: { chaptersExpected: null, chaptersInspected: 0 },
     markers: [],
     images: [],
     diagnostics: [],
@@ -106,27 +80,11 @@ export async function inspectIllustrations(
     report.diagnostics.push({ code });
     return report;
   };
-  let realDirectory: string;
-  try {
-    if (!(await stat(directory)).isDirectory()) return fatal('WORKSPACE_MISSING');
-    realDirectory = await realpath(directory);
-  } catch (error) {
-    return fatal(isMissingFile(error) ? 'WORKSPACE_MISSING' : 'MANIFEST_INVALID');
-  }
-  const safePath = async (relative: string): Promise<string> => {
-    const target = path.resolve(directory, relative);
-    if (!within(directory, target)) throw new Error('Path escapes workspace');
-    const actual = await realpath(target);
-    if (!within(realDirectory, actual)) throw new Error('Path escapes workspace');
-    return target;
-  };
-  const json = async (relative: string): Promise<unknown> =>
-    JSON.parse(await readFile(await safePath(relative), 'utf8')) as unknown;
   let manifest;
   try {
-    manifest = manifestSchema.parse(await json('manifest.json'));
-  } catch {
-    return fatal('MANIFEST_INVALID');
+    manifest = await readManifest(directory);
+  } catch (error) {
+    return fatal(isMissingFile(error) ? 'WORKSPACE_MISSING' : 'MANIFEST_INVALID');
   }
   if (manifest.bookId !== bookId) return fatal('BOOK_ID_MISMATCH');
   let volumes;
@@ -136,10 +94,11 @@ export async function inspectIllustrations(
       catalogue?.state !== 'complete' ||
       !catalogue.sourceUrl ||
       !/^https?:$/.test(new URL(catalogue.sourceUrl).protocol)
-    )
+    ) {
       return fatal('CATALOGUE_INVALID');
+    }
     volumes = parseCatalogue(
-      await readFile(await safePath('raw/catalogue.html'), 'utf8'),
+      await readFile(path.join(directory, 'raw', 'catalogue.html'), 'utf8'),
       catalogue.sourceUrl,
     );
   } catch {
@@ -147,137 +106,137 @@ export async function inspectIllustrations(
   }
   const allChapters = volumes.flatMap((volume) => volume.chapters);
   report.counts.chaptersExpected = allChapters.length;
-  if (new Set(allChapters.map((chapter) => chapter.sourceUrl)).size !== allChapters.length)
+  if (new Set(allChapters.map((chapter) => chapter.sourceUrl)).size !== allChapters.length) {
     return fatal('CHAPTER_URL_AMBIGUOUS');
-  const chapterOrder = new Map(allChapters.map((chapter, index) => [chapter.sourceUrl, index]));
-  let hints: z.infer<typeof assetHintsSchema>['assets'] = [];
-  try {
-    const parsed = assetHintsSchema.safeParse(await json('book.json'));
-    if (parsed.success) hints = parsed.data.assets;
-  } catch {
-    // Derived book.json is optional and never supplies chapter content.
   }
+
   const resourcePaths = new Map<string, string>();
   for (const resource of Object.values(manifest.resources)) {
     if (
       (resource.kind === 'image' || resource.kind === 'cover') &&
       resource.sourceUrl &&
       resource.relativePath
-    )
+    ) {
       resourcePaths.set(resource.sourceUrl, resource.relativePath);
+    }
   }
-  for (const hint of hints)
-    if (!resourcePaths.has(hint.sourceUrl)) resourcePaths.set(hint.sourceUrl, hint.relativePath);
-  const inspectedImages = new Map<
-    string,
-    Promise<{ relativePath: string | null; assetSha256: string | null; code?: InspectionCode }>
-  >();
-  const inspectImage = (sourceUrl: string) => {
-    let inspection = inspectedImages.get(sourceUrl);
-    if (inspection) return inspection;
-    inspection = (async () => {
+  const inspectedImages = new Map<string, Promise<ImageInspection>>();
+  const inspectImage = (sourceUrl: string): Promise<ImageInspection> => {
+    const existing = inspectedImages.get(sourceUrl);
+    if (existing) return existing;
+    const inspection = (async (): Promise<ImageInspection> => {
       const relative = resourcePaths.get(sourceUrl);
-      if (!relative)
-        return { relativePath: null, assetSha256: null, code: 'IMAGE_FILE_MISSING' as const };
-      let relativePath: string | null = null;
+      if (!relative) return { relativePath: null, assetSha256: null, code: 'IMAGE_FILE_MISSING' };
+      const target = resolveInside(directory, relative);
+      if (!target) return { relativePath: null, assetSha256: null, code: 'IMAGE_FILE_INVALID' };
+      const relativePath = path.relative(directory, target).split(path.sep).join('/');
       try {
-        const target = path.resolve(directory, relative);
-        if (within(directory, target))
-          relativePath = path.relative(directory, target).split(path.sep).join('/');
-        const data = await readFile(await safePath(relative));
+        const data = await readFile(target);
         const metadata = await sharp(data, { animated: true, failOn: 'error' }).metadata();
         if (
           !metadata.width ||
           !metadata.height ||
           !['jpeg', 'png', 'gif'].includes(metadata.format ?? '')
-        )
+        ) {
           throw new Error('Invalid normalized image');
-        // Map candidates must have decodable pixels; metadata-only cache reuse can miss payload damage.
-        // This stronger offline check costs a full decode once per distinct source URL.
+        }
+        // Map sources must be decodable, so verify the payload, not just its metadata.
         await sharp(data, { animated: true, failOn: 'error' }).stats();
         return { relativePath, assetSha256: sha256(data) };
       } catch (error) {
         return {
           relativePath,
           assetSha256: null,
-          code: isMissingFile(error)
-            ? ('IMAGE_FILE_MISSING' as const)
-            : ('IMAGE_FILE_INVALID' as const),
+          code: isMissingFile(error) ? 'IMAGE_FILE_MISSING' : 'IMAGE_FILE_INVALID',
         };
       }
     })();
     inspectedImages.set(sourceUrl, inspection);
     return inspection;
   };
-  for (const [volumeIndex, volume] of volumes.entries()) {
+
+  for (const volume of volumes) {
     for (const expected of volume.chapters) {
-      const chapterUrl = expected.sourceUrl;
+      const location: ChapterLocation = {
+        volumeTitle: volume.title,
+        chapterTitle: expected.title,
+        chapterUrl: expected.sourceUrl,
+      };
       const record = manifest.resources[`chapter:${expected.id}`];
       if (record?.state !== 'complete') {
-        report.diagnostics.push({ code: 'CHAPTER_INCOMPLETE', chapterUrl });
+        report.diagnostics.push({ code: 'CHAPTER_INCOMPLETE', ...location });
         continue;
       }
       let chapter: Chapter;
       try {
-        chapter = chapterSchema.parse(await json(`chapters/${expected.id}.json`));
-        if (chapter.id !== expected.id || chapter.sourceUrl !== chapterUrl)
+        chapter = chapterSchema.parse(
+          JSON.parse(
+            await readFile(path.join(directory, 'chapters', `${expected.id}.json`), 'utf8'),
+          ) as unknown,
+        );
+        if (chapter.id !== expected.id || chapter.sourceUrl !== expected.sourceUrl) {
           throw new Error('Chapter identity mismatch');
+        }
       } catch (error) {
         report.diagnostics.push({
           code: isMissingFile(error) ? 'CHAPTER_MISSING' : 'CHAPTER_INVALID',
-          chapterUrl,
+          ...location,
         });
         continue;
       }
-      const digest = chapterSha256(chapter);
-      report.chapters.push({
-        volumeIndex,
-        volumeTitle: volume.title,
-        chapterUrl,
-        chapterTitle: chapter.title,
-        chapterSha256: digest,
-      });
-      report.counts.chaptersInspected++;
+      report.counts.chaptersInspected += 1;
       for (const [blockIndex, block] of chapter.blocks.entries()) {
-        const position = { chapterUrl, chapterSha256: digest, blockIndex };
+        const position = { ...location, blockIndex };
         const marker = detectIllustrationMarker(block);
         if (marker?.kind === 'fragment') {
-          report.counts.legacyUrlFragments++;
-          report.diagnostics.push({ code: 'LEGACY_URL_FRAGMENT', chapterUrl, blockIndex });
+          report.diagnostics.push({ code: 'LEGACY_URL_FRAGMENT', ...position });
         } else if (marker) {
-          report.markers.push({ ...position, ...marker });
-          if (marker.kind === 'symbol') report.counts.symbolMarkers++;
-          else report.counts.urlMarkers++;
+          report.markers.push({
+            ...position,
+            kind: marker.kind,
+            marker: marker.marker,
+            ...(marker.kind === 'url' ? { sourceUrl: marker.sourceUrl } : {}),
+          });
         }
         if (block.type !== 'image') continue;
-        const inspection = block.sourceUrl
-          ? await inspectImage(block.sourceUrl)
-          : { relativePath: null, assetSha256: null, code: 'IMAGE_SOURCE_MISSING' as const };
+        if (!block.sourceUrl) {
+          report.images.push({
+            ...position,
+            sourceUrl: null,
+            relativePath: null,
+            assetSha256: null,
+          });
+          report.diagnostics.push({ code: 'IMAGE_SOURCE_MISSING', ...position });
+          continue;
+        }
+        const inspection = await inspectImage(block.sourceUrl);
         report.images.push({
           ...position,
           sourceUrl: block.sourceUrl,
-          availability: inspection.assetSha256 ? 'available' : 'unavailable',
           relativePath: inspection.relativePath,
           assetSha256: inspection.assetSha256,
         });
-        report.counts.imageCandidates++;
-        if (inspection.assetSha256) report.counts.availableImages++;
-        if (inspection.code)
-          report.diagnostics.push({ code: inspection.code, chapterUrl, blockIndex });
+        if (inspection.code) {
+          report.diagnostics.push({ code: inspection.code, ...position });
+        }
       }
     }
   }
-  report.diagnostics.sort(
-    (left, right) =>
-      (chapterOrder.get(left.chapterUrl ?? '') ?? -1) -
-        (chapterOrder.get(right.chapterUrl ?? '') ?? -1) ||
-      (left.blockIndex ?? -1) - (right.blockIndex ?? -1) ||
-      left.code.localeCompare(right.code, 'en'),
-  );
-  if (report.diagnostics.length) report.status = 'partial';
+  if (report.diagnostics.length > 0) report.status = 'partial';
   return report;
 }
 
 export function inspectionExitCode(report: IllustrationInspectionReport): number {
   return report.status === 'complete' ? 0 : report.status === 'partial' ? 2 : 1;
+}
+
+/** Resolve a manifest-relative path, rejecting anything outside the workspace. */
+function resolveInside(directory: string, relative: string): string | undefined {
+  const target = path.resolve(directory, relative);
+  const relativePath = path.relative(directory, target);
+  if (relativePath === '') return target;
+  if (path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
+    return undefined;
+  }
+  return target;
 }

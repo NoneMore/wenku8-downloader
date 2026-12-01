@@ -3,7 +3,7 @@ import boxen from 'boxen';
 import type { Book, BookSummary } from '../domain/book.js';
 import type { HttpRetryEvent } from '../http/client.js';
 import type { ProgressEvent } from '../service/downloader.js';
-import type { IllustrationLayoutReport } from '../service/illustration-layout.js';
+import type { IllustrationReport } from '../service/illustrations.js';
 import type { IllustrationInspectionReport } from '../service/illustration-inspection.js';
 import type { Wenku8Client } from '../site/client.js';
 
@@ -77,20 +77,41 @@ export function printDownloadSummary(result: { book: Book; epubPath: string; wor
   ])));
 }
 
-export function printIllustrationLayout(layout: IllustrationLayoutReport): void {
+export function printIllustrationLayout(layout: IllustrationReport): void {
   console.log(
-    `插图布局：恢复 ${layout.counts.recoveredUrls}，映射 ${layout.counts.appliedMappings}，未映射 ${layout.counts.unresolvedSymbols}，URL 碎片 ${layout.counts.legacyUrlFragments}；详情见工作区 illustration-layout.json`,
+    `插图布局：恢复 ${layout.restoredUrls}，映射 ${layout.appliedMappings}，未映射 ${layout.unresolvedMarkers.length}，URL 碎片 ${layout.fragments.length}；详情见工作区 illustration-layout.json`,
   );
+  for (const item of layout.unresolvedMarkers) {
+    console.log(
+      `  未映射 ${item.volumeTitle} / ${item.chapterTitle} #${item.blockIndex}：${item.marker}`,
+    );
+  }
 }
 
 export function printIllustrationReport(report: IllustrationInspectionReport): void {
+  const symbols = report.markers.filter((marker) => marker.kind === 'symbol').length;
+  const urls = report.markers.length - symbols;
+  const available = report.images.filter((image) => image.assetSha256).length;
+  const fragments = report.diagnostics.filter(
+    (diagnostic) => diagnostic.code === 'LEGACY_URL_FRAGMENT',
+  ).length;
   console.log(
-    `插图检查：${report.status}；章节 ${report.counts.chaptersInspected}/${report.counts.chaptersExpected ?? '?'}，符号标记 ${report.counts.symbolMarkers}，URL 标记 ${report.counts.urlMarkers}，可用图片 ${report.counts.availableImages}/${report.counts.imageCandidates}，URL 碎片 ${report.counts.legacyUrlFragments}`,
+    `插图检查：${report.status}；章节 ${report.counts.chaptersInspected}/${report.counts.chaptersExpected ?? '?'}，符号标记 ${symbols}，URL 标记 ${urls}，可用图片 ${available}/${report.images.length}，URL 碎片 ${fragments}`,
   );
-  for (const diagnostic of report.diagnostics)
+  for (const marker of report.markers) {
+    const value = marker.kind === 'symbol' ? marker.marker : marker.sourceUrl;
     console.log(
-      `${diagnostic.code}${diagnostic.chapterUrl ? ` ${diagnostic.chapterUrl}` : ''}${diagnostic.blockIndex === undefined ? '' : ` #${diagnostic.blockIndex}`}`,
+      `${marker.kind === 'symbol' ? '标记' : 'URL '} ${marker.volumeTitle} / ${marker.chapterTitle} #${marker.blockIndex} ${value}`,
     );
+  }
+  for (const diagnostic of report.diagnostics) {
+    const location = [diagnostic.volumeTitle, diagnostic.chapterTitle]
+      .filter(Boolean)
+      .join(' / ');
+    console.log(
+      `${diagnostic.code}${location ? ` ${location}` : ''}${diagnostic.chapterUrl ? ` ${diagnostic.chapterUrl}` : ''}${diagnostic.blockIndex === undefined ? '' : ` #${diagnostic.blockIndex}`}`,
+    );
+  }
 }
 
 export function printStatus(data: {

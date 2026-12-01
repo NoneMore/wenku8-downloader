@@ -2,9 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { Listr } from 'listr2';
 import { SessionStore } from '../auth/session.js';
 import { parseBookReference } from '../domain/ids.js';
-import { parseIllustrationMap, type IllustrationMap } from '../domain/illustration-layout.js';
 import type { HttpRetryEvent } from '../http/client.js';
 import { downloadBook, type DownloadResult } from '../service/downloader.js';
+import { parseIllustrationMap, type IllustrationMap } from '../service/illustrations.js';
 import { Wenku8Client } from '../site/client.js';
 import { userDownloadsDirectory, userWorkspaceDirectory } from '../storage/paths.js';
 import { networkOptions } from './program.js';
@@ -55,6 +55,10 @@ export async function runDownload(
   options: Partial<DownloadCliOptions>,
 ): Promise<void> {
   const illustrationMap = await loadIllustrationMap(options.illustrationMap);
+  const illustrations =
+    options.relocateIllustrations || illustrationMap
+      ? { ...(illustrationMap ? { map: illustrationMap } : {}) }
+      : undefined;
   const bookId = parseBookReference(String(reference));
   const labels = new Map<string, string>();
   let writeImportantLog: ((line: string) => void) | undefined;
@@ -91,10 +95,7 @@ export async function runDownload(
               ...(options.allowMissingImages !== undefined
                 ? { allowMissingImages: options.allowMissingImages }
                 : {}),
-              ...(options.relocateIllustrations !== undefined
-                ? { relocateIllustrations: options.relocateIllustrations }
-                : {}),
-              ...(illustrationMap ? { illustrationMap } : {}),
+              ...(illustrations ? { illustrations } : {}),
               signal: controller.signal,
               onProgress: (event) => {
                 if (event.sourceUrl) labels.set(event.sourceUrl, event.message);
@@ -117,7 +118,7 @@ export async function runDownload(
     ).run();
     if (result) {
       printDownloadSummary(result);
-      if (result.illustrationLayout) printIllustrationLayout(result.illustrationLayout);
+      if (result.illustration) printIllustrationLayout(result.illustration);
     }
   } finally {
     writeImportantLog = undefined;
