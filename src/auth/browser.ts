@@ -124,31 +124,24 @@ export async function loginInBrowser(
       if (failure) throw new BrowserLoginError(failure);
       if (isAuthenticatedPage(html)) {
         const userAgent = await page.evaluate(() => navigator.userAgent);
-        const snapshot = browserCookiesToJar(await context.cookies());
+        const cookieJar = browserCookiesToJar(await context.cookies());
         phase = '检查 CLI 会话交接';
-        const failures: string[] = [];
-        for (const preferCurl of [true, false]) {
-          const cookieJar = await snapshot.clone();
-          const http = new HttpClient({
-            ...(options.proxy !== undefined ? { proxy: options.proxy } : {}),
-            cookieJar,
-            userAgent,
-            preferCurl,
-            allowCurlFallback: false,
-            retries: 0,
-          });
-          try {
-            await verifySession(http, signal);
-            return { id: randomUUID(), userAgent, transport: http.getTransport(), cookieJar };
-          } catch (error) {
-            signal.throwIfAborted();
-            if (error instanceof NonRetryableHttpError) throw error;
-            failures.push(`${preferCurl ? 'curl' : 'Node'}：${verificationFailure(error)}`);
-          }
+        const http = new HttpClient({
+          ...(options.proxy !== undefined ? { proxy: options.proxy } : {}),
+          cookieJar,
+          userAgent,
+          retries: 0,
+        });
+        try {
+          await verifySession(http, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof NonRetryableHttpError) throw error;
+          throw new BrowserLoginError(
+            `浏览器登录态未能交接给 CLI（${verificationFailure(error)}）。请重新运行 \`wenku8 login\``,
+          );
         }
-        throw new BrowserLoginError(
-          `浏览器登录态未能交接给 CLI（${failures.join('；')}）。请重新运行 \`wenku8 login\``,
-        );
+        return { id: randomUUID(), userAgent, cookieJar };
       }
       const form = parseLoginForm(html);
       if (form && !submitted) {

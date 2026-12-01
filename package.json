@@ -50,7 +50,6 @@
     "iconv-lite": "^0.7.0",
     "listr2": "^10.2.1",
     "p-queue": "^9.0.1",
-    "p-retry": "^7.1.1",
     "playwright": "^1.64.1",
     "proper-lockfile": "^4.1.2",
     "proxy-from-env": "^2.1.0",

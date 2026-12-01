@@ -32,7 +32,6 @@ vi.mock('../auth/session.js', async () => {
         return Promise.resolve({
           id: '00000000-0000-4000-8000-000000000000',
           userAgent: 'synthetic',
-          transport: 'node' as const,
           cookieJar: new CookieJar(),
         });
       }

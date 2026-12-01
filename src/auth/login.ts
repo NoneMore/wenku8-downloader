@@ -38,10 +38,8 @@ export async function loginAccount(
   if (!credentials.username.trim() || !credentials.password) throw new Error('账号和密码不能为空');
   const cookieJar = new CookieJar();
   const http = new HttpClient({
-    ...options,
+    ...(options.proxy !== undefined ? { proxy: options.proxy } : {}),
     cookieJar,
-    preferCurl: false,
-    allowCurlFallback: false,
     retries: 0,
   });
   try {
@@ -60,7 +58,6 @@ export async function loginAccount(
         return {
           id: randomUUID(),
           userAgent: http.getUserAgent(),
-          transport: http.getTransport(),
           cookieJar,
         };
       }

@@ -27,7 +27,7 @@ function session(): AccountSession {
     'test_session=synthetic; Path=/; Secure; HttpOnly',
     'https://www.wenku8.net',
   );
-  return { id: randomUUID(), userAgent: 'Test browser', transport: 'curl', cookieJar };
+  return { id: randomUUID(), userAgent: 'Test browser', cookieJar };
 }
 
 describe('SessionStore', () => {

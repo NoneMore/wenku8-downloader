@@ -42,7 +42,6 @@ export async function createClient(
     ...networkOptions(),
     concurrency: options.concurrency ?? 3,
     requestsPerSecond: options.rateLimit ?? 1,
-    preferCurl: session.transport === 'curl',
     cookieJar: session.cookieJar,
     userAgent: session.userAgent,
     onCookiesChanged: (changes) => store.update(session, changes),

@@ -33,8 +33,8 @@ export function formatProgress(event: ProgressEvent): string {
 export function formatHttpRetry(event: HttpRetryEvent, label?: string): string {
   const reason = event.status ? `HTTP ${event.status}` : truncateMiddle(event.error.message, 42);
   const target = label ?? truncateMiddle(event.url, 72);
-  return `${color.yellow('重试')} ${reason} 第 ${event.attemptNumber} 次失败，剩余 ${
-    event.retriesLeft
+  return `${color.yellow('重试')} ${reason} 第 ${event.attempt} 次失败，剩余 ${
+    event.remaining
   } 次：${color.dim(target)}`;
 }
 
@@ -144,13 +144,10 @@ export function printDoctorStatus(status: {
 export function printHttpStats(client: Wenku8Client): void {
   const stats = client.http.stats();
   console.log(panel('HTTP 统计', kv([
-    ['Node fetch', String(stats.fetchRequests)],
-    ['curl', String(stats.curlRequests)],
-    ['curl fallback', String(stats.curlFallbacks)],
+    ['请求', String(stats.requests)],
+    ['自动重试', String(stats.automaticRetries)],
     ['Cloudflare challenge', String(stats.cloudflareChallenges)],
     ['HTTP 429', String(stats.http429Responses)],
-    ['自动重试', String(stats.automaticRetries)],
-    ['限流冷却', `${stats.rateLimitCooldowns} 次 / ${Math.round(stats.rateLimitCooldownWaitMs)}ms`],
     ['状态码', JSON.stringify(stats.statusCodes)],
   ])));
 }

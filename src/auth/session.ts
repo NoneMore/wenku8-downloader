@@ -10,14 +10,12 @@ import type { CookieUpdate } from '../http/client.js';
 export interface AccountSession {
   id: string;
   userAgent: string;
-  transport: 'node' | 'curl';
   cookieJar: CookieJar;
 }
 
 const schema = z.object({
   version: z.literal(1),
   id: z.string().uuid(),
-  transport: z.enum(['node', 'curl']),
   userAgent: z
     .string()
     .min(1)
@@ -47,7 +45,6 @@ export class SessionStore {
       return {
         id: data.id,
         userAgent: data.userAgent,
-        transport: data.transport,
         cookieJar: CookieJar.deserializeSync(JSON.stringify(data.cookieJar)),
       };
     } catch {
@@ -87,7 +84,6 @@ export class SessionStore {
           version: 1,
           id: session.id,
           userAgent: session.userAgent,
-          transport: session.transport,
           cookieJar: session.cookieJar.serializeSync(),
         }),
         { encoding: 'utf8', mode: 0o600, flag: 'wx' },

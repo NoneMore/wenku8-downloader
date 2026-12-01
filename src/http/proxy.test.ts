@@ -176,24 +176,21 @@ it.each(['bad', 'https://proxy.test', 'http://private-user:private-password@prox
   },
 );
 
-it.each([false, true])(
-  'routes HTTP and supports explicit direct mode (curl=%s)',
-  async (preferCurl) => {
-    const target = await listen(createServer((_request, response) => response.end('ok')));
-    const proxy = await proxyServer();
-    vi.stubEnv('http_proxy', proxy.url);
-    const options = { preferCurl, retries: 0, requestsPerSecond: 100 };
-    expect(await new HttpClient(options).text(target)).toBe('ok');
-    expect(proxy.hits).toHaveLength(1);
-    vi.stubEnv('no_proxy', '127.0.0.1');
-    expect(await new HttpClient(options).text(target)).toBe('ok');
-    expect(proxy.hits).toHaveLength(1);
-    expect(await new HttpClient({ ...options, proxy: proxy.url }).text(target)).toBe('ok');
-    expect(proxy.hits).toHaveLength(2);
-    expect(await new HttpClient({ ...options, proxy: false }).text(target)).toBe('ok');
-    expect(proxy.hits).toHaveLength(2);
-  },
-);
+it('routes HTTP and supports explicit direct mode', async () => {
+  const target = await listen(createServer((_request, response) => response.end('ok')));
+  const proxy = await proxyServer();
+  vi.stubEnv('http_proxy', proxy.url);
+  const options = { retries: 0, requestsPerSecond: 100 };
+  expect(await new HttpClient(options).text(target)).toBe('ok');
+  expect(proxy.hits).toHaveLength(1);
+  vi.stubEnv('no_proxy', '127.0.0.1');
+  expect(await new HttpClient(options).text(target)).toBe('ok');
+  expect(proxy.hits).toHaveLength(1);
+  expect(await new HttpClient({ ...options, proxy: proxy.url }).text(target)).toBe('ok');
+  expect(proxy.hits).toHaveLength(2);
+  expect(await new HttpClient({ ...options, proxy: false }).text(target)).toBe('ok');
+  expect(proxy.hits).toHaveLength(2);
+});
 
 it('forces direct access even when Node environment proxy support is enabled', async () => {
   const target = await listen(createServer((_request, response) => response.end('direct')));
@@ -208,17 +205,6 @@ it('forces direct access even when Node environment proxy support is enabled', a
   );
   expect(result.stdout.trim()).toBe('direct');
   expect(proxy.hits).toHaveLength(0);
-});
-
-it('preserves curl user configuration in automatic mode', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'wenku8-curl-config-'));
-  cleanup.push(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(path.join(directory, '.curlrc'), 'header = "X-Wenku8-Test: configured"\n');
-  vi.stubEnv('CURL_HOME', directory);
-  const target = await listen(
-    createServer((incoming, response) => response.end(incoming.headers['x-wenku8-test'])),
-  );
-  expect(await new HttpClient({ preferCurl: true, retries: 0 }).text(target)).toBe('configured');
 });
 
 it('keeps proxy timeouts fatal without changing caller cancellation or direct timeouts', async () => {
@@ -244,7 +230,6 @@ it('keeps proxy timeouts fatal without changing caller cancellation or direct ti
   expect(cancelled.stats().automaticRetries).toBe(0);
   expect(requests).toBe(2);
   const directTimeout: unknown = await new HttpClient({
-    preferCurl: true,
     proxy: false,
     timeoutMs: 100,
     retries: 0,
@@ -272,61 +257,47 @@ it('keeps a CIDR-excluded IP direct when Node environment proxy support is enabl
   expect(proxy.hits).toHaveLength(0);
 });
 
-it.each([false, true])(
-  'uses HTTPS CONNECT and retains certificate verification (curl=%s)',
-  async (preferCurl) => {
-    const target = await tlsTarget();
-    const proxy = await proxyServer();
-    const program = `import {HttpClient} from ${JSON.stringify(new URL('./client.ts', import.meta.url).href)};
-    console.log(await new HttpClient({proxy:${JSON.stringify(proxy.url)},preferCurl:${preferCurl},retries:0}).text(${JSON.stringify(target.url)}));`;
-    const result = await runProgram(program, {
-      NODE_EXTRA_CA_CERTS: target.certificate,
-      CURL_CA_BUNDLE: target.certificate,
-    });
-    expect(result.stdout.trim()).toBe('tls-ok');
-    expect(proxy.hits).toEqual([new URL(target.url).host]);
-    await expect(
-      new HttpClient({ proxy: proxy.url, preferCurl, retries: 0 }).text(target.url),
-    ).rejects.toThrow();
-  },
-  15_000,
-);
+it('uses HTTPS CONNECT and retains certificate verification', async () => {
+  const target = await tlsTarget();
+  const proxy = await proxyServer();
+  const program = `import {HttpClient} from ${JSON.stringify(new URL('./client.ts', import.meta.url).href)};
+  console.log(await new HttpClient({proxy:${JSON.stringify(proxy.url)},retries:0}).text(${JSON.stringify(target.url)}));`;
+  const result = await runProgram(program, {
+    NODE_EXTRA_CA_CERTS: target.certificate,
+  });
+  expect(result.stdout.trim()).toBe('tls-ok');
+  expect(proxy.hits).toEqual([new URL(target.url).host]);
+  await expect(new HttpClient({ proxy: proxy.url, retries: 0 }).text(target.url)).rejects.toThrow();
+}, 15_000);
 
-it.each([false, true])(
-  'does not fall back to direct access or hide proxy authentication failures (curl=%s)',
-  async (preferCurl) => {
-    let directHits = 0;
-    const target = await listen(
-      createServer((_request, response) => {
-        directHits += 1;
-        response.end('unexpected');
-      }),
-    );
-    const rejecting = await proxyServer(undefined, 407);
-    const options = { preferCurl, retries: 0 };
-    await expect(
-      new HttpClient({ ...options, proxy: rejecting.url }).text(target),
-    ).rejects.toBeInstanceOf(NonRetryableHttpError);
-    await expect(
-      new HttpClient({ ...options, proxy: rejecting.url }).text('https://example.test'),
-    ).rejects.toBeInstanceOf(NonRetryableHttpError);
-    await expect(
-      new HttpClient({ ...options, proxy: 'http://127.0.0.1:1' }).text(target),
-    ).rejects.toBeInstanceOf(NonRetryableHttpError);
-    vi.stubEnv('http_proxy', 'http://127.0.0.1:1');
-    vi.stubEnv('no_proxy', '127.0.0.1');
-    const originError: unknown = await new HttpClient(options)
-      .text('http://127.0.0.1:1')
-      .catch((error: unknown) => error);
-    expect(originError).toBeInstanceOf(Error);
-    if (preferCurl && originError instanceof NonRetryableHttpError) {
-      const { stdout } = await execFileAsync('curl', ['--version']);
-      expect(stdout).toMatch(/^curl (?:[0-7]\.|8\.[0-6]\.)/);
-      expect(originError.message).toContain('curl 无法报告代理使用状态');
-    } else expect(originError).not.toBeInstanceOf(NonRetryableHttpError);
-    expect(directHits).toBe(0);
-  },
-);
+it('does not fall back to direct access or hide proxy authentication failures', async () => {
+  let directHits = 0;
+  const target = await listen(
+    createServer((_request, response) => {
+      directHits += 1;
+      response.end('unexpected');
+    }),
+  );
+  const rejecting = await proxyServer(undefined, 407);
+  const options = { retries: 0 };
+  await expect(
+    new HttpClient({ ...options, proxy: rejecting.url }).text(target),
+  ).rejects.toBeInstanceOf(NonRetryableHttpError);
+  await expect(
+    new HttpClient({ ...options, proxy: rejecting.url }).text('https://example.test'),
+  ).rejects.toBeInstanceOf(NonRetryableHttpError);
+  await expect(
+    new HttpClient({ ...options, proxy: 'http://127.0.0.1:1' }).text(target),
+  ).rejects.toBeInstanceOf(NonRetryableHttpError);
+  vi.stubEnv('http_proxy', 'http://127.0.0.1:1');
+  vi.stubEnv('no_proxy', '127.0.0.1');
+  const originError: unknown = await new HttpClient(options)
+    .text('http://127.0.0.1:1')
+    .catch((error: unknown) => error);
+  expect(originError).toBeInstanceOf(Error);
+  expect(originError).not.toBeInstanceOf(NonRetryableHttpError);
+  expect(directHits).toBe(0);
+});
 
 it('hands native browser proxy configuration through login and CLI Cookie verification', async () => {
   const target = await tlsTarget();
@@ -348,7 +319,7 @@ it('hands native browser proxy configuration through login and CLI Cookie verifi
       }});
     console.log(session.cookieJar.getCookieStringSync('https://www.wenku8.net/').includes('synthetic=valid'));
   `,
-    { NODE_EXTRA_CA_CERTS: target.certificate, CURL_CA_BUNDLE: target.certificate },
+    { NODE_EXTRA_CA_CERTS: target.certificate },
   );
   expect(result.stdout.trim()).toBe('true');
   expect(proxy.hits).toContain('www.wenku8.net:443');
@@ -370,7 +341,6 @@ it('runs a real CLI request through an explicit proxy', async () => {
       version: 1,
       id: randomUUID(),
       userAgent: 'synthetic',
-      transport: 'node',
       cookieJar: new CookieJar().serializeSync(),
     }),
   );

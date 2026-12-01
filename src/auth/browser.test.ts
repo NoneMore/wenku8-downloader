@@ -106,28 +106,6 @@ describe('browser authentication', () => {
     expect(context.browser()?.isConnected()).toBe(false);
   }, 20_000);
 
-  it('retains the Node transport when curl cannot use the exported browser session', async () => {
-    const { context } = await contextFor(form());
-    vi.spyOn(HttpClient.prototype, 'text').mockImplementation(function (this: HttpClient) {
-      if (this.getTransport() === 'curl') {
-        this.cookieJar.setCookieSync('synthetic_session=invalid; Path=/; Secure', ACCOUNT_URL);
-        return Promise.resolve(form());
-      }
-      expect(this.cookieJar.getCookieStringSync(ACCOUNT_URL)).toContain(
-        'synthetic_session=browser-test',
-      );
-      this.cookieJar.setCookieSync('rotated=kept; Path=/; Secure', ACCOUNT_URL);
-      return Promise.resolve(accountHtml);
-    });
-    const session = await loginInBrowser(credentials, new CookieJar(), {
-      createContext: () => Promise.resolve(context),
-    });
-    expect(session.transport).toBe('node');
-    expect(session.cookieJar.getCookieStringSync(ACCOUNT_URL)).toContain('rotated=kept');
-    expect(session.cookieJar.getCookieStringSync(ACCOUNT_URL)).not.toContain('invalid');
-    expect(context.pages()).toHaveLength(0);
-  }, 20_000);
-
   it('keeps waiting when page content changes during a challenge redirect', async () => {
     const { context } = await contextFor(form());
     const newPage = context.newPage.bind(context);
@@ -162,6 +140,7 @@ describe('browser authentication', () => {
       expect(url).toBe(ACCOUNT_URL);
       expect(this.cookieJar.getCookieStringSync(url)).toBe('synthetic_session=browser-test');
       expect(this.getUserAgent()).toContain('Chrome');
+      this.cookieJar.setCookieSync('rotated=kept; Path=/; Secure', url);
       return Promise.resolve(accountHtml);
     });
     const session = await loginInBrowser(credentials, new CookieJar(), {
@@ -170,6 +149,7 @@ describe('browser authentication', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0]).toContain('username=%B2%E2%CA%D4');
     expect(verify).toHaveBeenCalledOnce();
+    expect(session.cookieJar.getCookieStringSync(ACCOUNT_URL)).toContain('rotated=kept');
     expect(session.cookieJar.getCookieStringSync('http://www.wenku8.net/')).toBe('');
     expect(session.cookieJar.getCookieStringSync('https://example.org/')).toBe('');
     expect(context.pages()).toHaveLength(0);
