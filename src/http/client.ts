@@ -163,6 +163,7 @@ export class HttpClient {
         }
       },
       {
+        signal,
         // Authentication submissions must never be replayed by automatic retries.
         retries: init.method ? 0 : this.retries,
         minTimeout: this.minDelayMs,
@@ -170,9 +171,11 @@ export class HttpClient {
         factor: 2,
         randomize: true,
         shouldRetry: ({ error }) =>
+          !signal?.aborted &&
           !(error instanceof CloudflareChallengeError || error instanceof NonRetryableHttpError),
         onFailedAttempt: ({ error, attemptNumber, retriesLeft, retriesConsumed }) => {
           if (
+            !signal?.aborted &&
             retriesLeft > 0 &&
             !(error instanceof CloudflareChallengeError) &&
             !(error instanceof NonRetryableHttpError)
@@ -201,17 +204,21 @@ export class HttpClient {
     let current = init;
     for (let hops = 0; hops < 10; hops += 1) {
       signal?.throwIfAborted();
-      const output = await this.queue.add(async () => {
-        signal?.throwIfAborted();
-        await this.waitForRateLimitCooldown(url, signal);
-        const cookie = await this.cookieJar.getCookieString(url);
-        const headers = new Headers(this.headers);
-        if (cookie) headers.set('cookie', cookie);
-        if (current.method) headers.set('content-type', 'application/x-www-form-urlencoded');
-        return this.useCurlTransport
-          ? this.curlBytes(url, headers, current, signal)
-          : this.fetchBytes(url, headers, current, signal);
-      });
+      const output = await this.queue.add(
+        async () => {
+          signal?.throwIfAborted();
+          await this.waitForRateLimitCooldown(url, signal);
+          const cookie = await this.cookieJar.getCookieString(url);
+          const headers = new Headers(this.headers);
+          if (cookie) headers.set('cookie', cookie);
+          if (current.method) headers.set('content-type', 'application/x-www-form-urlencoded');
+          return this.useCurlTransport
+            ? this.curlBytes(url, headers, current, signal)
+            : this.fetchBytes(url, headers, current, signal);
+        },
+        // Remove queued requests immediately instead of draining them one by one.
+        { signal },
+      );
       const changes: CookieUpdate[] = [];
       for (const value of output.response.headers.getSetCookie()) {
         if (await this.cookieJar.setCookie(value, url, { ignoreError: true }))

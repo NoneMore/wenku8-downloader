@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { CookieJar } from 'tough-cookie';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpClient } from './client.js';
 import { HttpStatusError } from '../domain/errors.js';
 import { verificationFailure } from '../auth/login.js';
@@ -43,6 +43,60 @@ describe('HttpClient', () => {
       /Cloudflare challenge/,
     );
     expect(client.stats()).toMatchObject({ fetchRequests: 1, cloudflareChallenges: 1 });
+  });
+
+  it('removes queued requests immediately when cancelled', async () => {
+    let requests = 0;
+    const origin = await listen((_request, response) => {
+      requests += 1;
+      response.end('ok');
+    });
+    const client = new HttpClient({ concurrency: 1, requestsPerSecond: 1, retries: 0 });
+    const controller = new AbortController();
+    const reason = new Error('用户取消');
+    const downloads = [
+      client.text(origin, 'utf-8', controller.signal),
+      ...Array.from({ length: 10 }, () => client.text(origin, 'utf-8', controller.signal)),
+    ];
+    await vi.waitFor(() => expect(requests).toBe(1));
+    const startedAt = Date.now();
+    controller.abort(reason);
+    const results = await Promise.allSettled(downloads);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(requests).toBe(1);
+    expect(results.filter((result) => result.status === 'fulfilled').length).toBeLessThanOrEqual(1);
+    expect(results.filter((result) => result.status === 'rejected').length).toBeGreaterThanOrEqual(10);
+    for (const result of results) {
+      if (result.status === 'rejected') expect(result.reason).toBe(reason);
+    }
+  });
+
+  it('aborts retry backoff immediately', async () => {
+    let requests = 0;
+    const origin = await listen((_request, response) => {
+      requests += 1;
+      response.writeHead(500);
+      response.end('fail');
+    });
+    let retrying = 0;
+    const client = new HttpClient({
+      retries: 5,
+      minDelayMs: 5_000,
+      timeoutMs: 1_000,
+      onRetry: () => {
+        retrying += 1;
+      },
+    });
+    const controller = new AbortController();
+    const reason = new Error('用户取消');
+    const download = client.text(origin, 'utf-8', controller.signal);
+    await vi.waitFor(() => expect(retrying).toBe(1));
+    const startedAt = Date.now();
+    controller.abort(reason);
+    await expect(download).rejects.toBe(reason);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(requests).toBe(1);
+    expect(client.stats().automaticRetries).toBe(1);
   });
 
   it('tracks 429 responses and automatic retries', async () => {

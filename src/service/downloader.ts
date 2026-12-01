@@ -25,6 +25,11 @@ export interface DownloadOptions {
   allowMissingImages?: boolean;
   relocateIllustrations?: boolean;
   illustrationMap?: IllustrationMap;
+  /**
+   * Cancels pending network work. EPUB assembly is the final, non-cancellable
+   * step: once it starts, the build runs to completion and the download still
+   * resolves successfully even if the signal is aborted midway.
+   */
   signal?: AbortSignal;
   onProgress?: (event: ProgressEvent) => void;
 }
@@ -255,6 +260,8 @@ async function buildEpub(
     key: 'epub',
     kind: 'epub',
     fetch: async () => {
+      // Cancellation is honored up to this hand-off. Packaging is local and
+      // non-cancellable, so an abort from here on is ignored deliberately.
       signal?.throwIfAborted();
       await builder.build(book, workspace.directory, epubPath, { allowMissingImages });
       const output = await readFile(epubPath);

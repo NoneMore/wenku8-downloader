@@ -643,6 +643,53 @@ describe('downloadBook', () => {
     expect(secondRequests).toBe(2);
   });
 
+  it('finishes an already-started EPUB build after cancellation', async () => {
+    const client = new Wenku8Client();
+    const raw =
+      '<div id="content"><span><b>构建取消失败测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>';
+    vi.spyOn(client, 'getBookDetails').mockResolvedValue({
+      raw,
+      book: parseBookDetails(raw, 42, 'https://www.wenku8.net/book/42.htm'),
+    });
+    const catalogue =
+      '<table><tr><td colspan="2">第一卷</td></tr><tr><td><a href="1.htm">第一章</a></td></tr></table>';
+    vi.spyOn(client, 'getCatalogue').mockResolvedValue({
+      raw: catalogue,
+      volumes: parseCatalogue(catalogue, 'https://www.wenku8.net/novel/42/index.htm'),
+    });
+    vi.spyOn(client, 'getChapter').mockImplementation((chapter) =>
+      Promise.resolve({
+        raw: '<div id="content">正文</div>',
+        chapter: { ...chapter, blocks: [{ type: 'paragraph', text: '正文' }] },
+      }),
+    );
+
+    const controller = new AbortController();
+    const originalBuild = EpubBuilder.prototype.build.bind(new EpubBuilder());
+    let buildCalls = 0;
+    vi.spyOn(EpubBuilder.prototype, 'build').mockImplementation(
+      (book, workspaceDirectory, outputPath, buildOptions) => {
+        buildCalls += 1;
+        controller.abort(new Error('用户取消'));
+        return originalBuild(book, workspaceDirectory, outputPath, buildOptions);
+      },
+    );
+
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-cancel-epub-'));
+    const result = await downloadBook(client, 42, {
+      workDirectory: root,
+      outputDirectory: root,
+      signal: controller.signal,
+    });
+    expect(buildCalls).toBe(1);
+    expect(controller.signal.aborted).toBe(true);
+    expect((await readFile(result.epubPath)).byteLength).toBeGreaterThan(0);
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    expect(manifest.resources.epub?.state).toBe('complete');
+  });
+
   it('keeps rejecting a cached chapter whose raw page reports copyright unavailability', async () => {
     const details =
       '<div id="content"><span><b>版权缓存测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>';
