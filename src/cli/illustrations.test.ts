@@ -162,4 +162,46 @@ describe('offline illustrations CLI', () => {
     expect(human.stdout).toContain('complete');
     expect(human.stdout).not.toContain('正文不得');
   }, 30_000);
+
+  it('reads status without creating or changing the workspace', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-status-cli-'));
+    directories.push(root);
+    const work = path.join(root, 'work');
+    const missing = await run(root, ['status', '42', '-w', work]);
+    expect(missing.code).toBe(1);
+    expect(await readdir(root)).toEqual(['preload.mjs']);
+    const directory = path.join(work, '42');
+    await mkdir(directory, { recursive: true });
+    const manifest = {
+      version: 1,
+      bookId: 42,
+      title: '合成状态',
+      createdAt: 'test',
+      updatedAt: 'test',
+      resources: {
+        detail: { key: 'detail', kind: 'detail', state: 'complete', updatedAt: 'test' },
+        catalogue: {
+          key: 'catalogue',
+          kind: 'catalogue',
+          state: 'failed',
+          updatedAt: 'test',
+          error: '合成错误',
+        },
+      },
+    };
+    const file = path.join(directory, 'manifest.json');
+    const content = JSON.stringify(manifest);
+    await writeFile(file, content);
+    const result = await run(root, ['status', '42', '-w', work, '--json']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({
+      bookId: 42,
+      title: '合成状态',
+      updatedAt: 'test',
+      counts: { complete: 1, failed: 1 },
+    });
+    expect(await readFile(file, 'utf8')).toBe(content);
+    expect(await readdir(directory)).toEqual(['manifest.json']);
+  }, 15_000);
 });

@@ -1,13 +1,13 @@
 export type TextBlock = {
   type: 'paragraph' | 'heading' | 'note';
   text: string;
-  level?: number;
+  level?: number | undefined;
 };
 
 export type ImageBlock = {
   type: 'image';
   sourceUrl: string | null;
-  assetId?: string;
+  assetId?: string | undefined;
   alt: string;
 };
 

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Asset, Book, Chapter, Volume } from '../domain/book.js';
 import {
@@ -10,6 +11,7 @@ import { sha256 } from '../domain/ids.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { ImageStore } from '../assets/image-store.js';
 import { outputEpubPath } from '../storage/paths.js';
+import { chapterSchema } from '../storage/schema.js';
 import { BookWorkspace } from '../storage/workspace.js';
 import { parseBookDetails, parseCatalogue } from '../site/parser.js';
 import { isCopyrightUnavailable, Wenku8Client } from '../site/client.js';
@@ -251,81 +253,47 @@ export class Downloader {
 
     emit({ phase: 'epub', message: '构建并校验 EPUB' });
     const epubPath = outputEpubPath(outputDirectory, book.title);
-    const epubKey = 'epub';
-    const previousEpub = workspace.resource(epubKey);
-    await workspace.mark(epubKey, {
+    await workspace.attempt({
+      key: 'epub',
       kind: 'epub',
-      relativePath: epubPath,
-      state: 'running',
-      attempts: (previousEpub?.attempts ?? 0) + 1,
+      fetch: async () => {
+        await this.epubBuilder.build(book, workspace.directory, epubPath, {
+          allowMissingImages: options.allowMissingImages ?? false,
+        });
+        const output = await readFile(epubPath);
+        return {
+          value: undefined,
+          relativePath: epubPath,
+          bytes: output.byteLength,
+          sha256: sha256(output),
+        };
+      },
     });
-    try {
-      await this.epubBuilder.build(book, workspace.directory, epubPath, {
-        allowMissingImages: options.allowMissingImages ?? false,
-      });
-      const output = new Uint8Array(
-        await import('node:fs/promises').then(({ readFile }) => readFile(epubPath)),
-      );
-      await workspace.mark(epubKey, {
-        kind: 'epub',
-        relativePath: epubPath,
-        state: 'complete',
-        attempts: (previousEpub?.attempts ?? 0) + 1,
-        bytes: output.byteLength,
-        sha256: sha256(output),
-      });
-      return {
-        book,
-        epubPath,
-        workspaceDirectory: workspace.directory,
-        ...(layout ? { illustrationLayout: layout.report } : {}),
-      };
-    } catch (error) {
-      await workspace.mark(epubKey, {
-        kind: 'epub',
-        relativePath: epubPath,
-        state: 'failed',
-        attempts: (previousEpub?.attempts ?? 0) + 1,
-        error: errorMessage(error),
-      });
-      throw error;
-    }
+    return {
+      book,
+      epubPath,
+      workspaceDirectory: workspace.directory,
+      ...(layout ? { illustrationLayout: layout.report } : {}),
+    };
   }
 
   private async loadDetails(workspace: BookWorkspace, bookId: number, signal?: AbortSignal) {
-    const key = 'detail';
     const relativePath = 'raw/detail.html';
-    const existing = workspace.resource(key);
-    if (existing?.state === 'complete' && (await workspace.exists(relativePath))) {
-      const sourceUrl = `https://www.wenku8.net/book/${bookId}.htm`;
-      return parseBookDetails(await workspace.readText(relativePath), bookId, sourceUrl);
-    }
-    await workspace.mark(key, {
+    const sourceUrl = `https://www.wenku8.net/book/${bookId}.htm`;
+    return workspace.cached({
+      key: 'detail',
       kind: 'detail',
-      state: 'running',
-      attempts: (existing?.attempts ?? 0) + 1,
+      sourceUrl,
+      read: async () =>
+        (await workspace.exists(relativePath))
+          ? parseBookDetails(await workspace.readText(relativePath), bookId, sourceUrl)
+          : undefined,
+      fetch: async () => {
+        const { book, raw } = await this.client.getBookDetails(bookId, signal);
+        await workspace.writeAtomic(relativePath, raw);
+        return { value: book, relativePath, bytes: Buffer.byteLength(raw) };
+      },
     });
-    try {
-      const { book, raw } = await this.client.getBookDetails(bookId, signal);
-      await workspace.writeAtomic(relativePath, raw);
-      await workspace.mark(key, {
-        kind: 'detail',
-        sourceUrl: book.sourceUrl,
-        relativePath,
-        state: 'complete',
-        attempts: (existing?.attempts ?? 0) + 1,
-        bytes: Buffer.byteLength(raw),
-      });
-      return book;
-    } catch (error) {
-      await workspace.mark(key, {
-        kind: 'detail',
-        state: 'failed',
-        attempts: (existing?.attempts ?? 0) + 1,
-        error: errorMessage(error),
-      });
-      throw error;
-    }
   }
 
   private async loadCatalogue(
@@ -333,40 +301,21 @@ export class Downloader {
     url: string,
     signal?: AbortSignal,
   ): Promise<Volume[]> {
-    const key = 'catalogue';
     const relativePath = 'raw/catalogue.html';
-    const existing = workspace.resource(key);
-    if (existing?.state === 'complete' && (await workspace.exists(relativePath))) {
-      return parseCatalogue(await workspace.readText(relativePath), url);
-    }
-    await workspace.mark(key, {
+    return workspace.cached<Volume[]>({
+      key: 'catalogue',
       kind: 'catalogue',
       sourceUrl: url,
-      state: 'running',
-      attempts: (existing?.attempts ?? 0) + 1,
+      read: async () =>
+        (await workspace.exists(relativePath))
+          ? parseCatalogue(await workspace.readText(relativePath), url)
+          : undefined,
+      fetch: async () => {
+        const { volumes, raw } = await this.client.getCatalogue(url, signal);
+        await workspace.writeAtomic(relativePath, raw);
+        return { value: volumes, relativePath, bytes: Buffer.byteLength(raw) };
+      },
     });
-    try {
-      const { volumes, raw } = await this.client.getCatalogue(url, signal);
-      await workspace.writeAtomic(relativePath, raw);
-      await workspace.mark(key, {
-        kind: 'catalogue',
-        sourceUrl: url,
-        relativePath,
-        state: 'complete',
-        attempts: (existing?.attempts ?? 0) + 1,
-        bytes: Buffer.byteLength(raw),
-      });
-      return volumes;
-    } catch (error) {
-      await workspace.mark(key, {
-        kind: 'catalogue',
-        sourceUrl: url,
-        state: 'failed',
-        attempts: (existing?.attempts ?? 0) + 1,
-        error: errorMessage(error),
-      });
-      throw error;
-    }
   }
 
   private async loadChapter(
@@ -374,50 +323,35 @@ export class Downloader {
     chapter: Chapter,
     signal?: AbortSignal,
   ): Promise<Chapter> {
-    const key = `chapter:${chapter.id}`;
     const jsonPath = `chapters/${chapter.id}.json`;
     const rawPath = `raw/chapters/${chapter.id}.html`;
-    const existing = workspace.resource(key);
-    if (existing?.state === 'complete' && (await workspace.exists(jsonPath))) {
-      if (
-        (await workspace.exists(rawPath)) &&
-        isCopyrightUnavailable(await workspace.readText(rawPath))
-      ) {
-        throw new CopyrightUnavailableError(chapter.title, chapter.sourceUrl);
-      }
-      return workspace.readJson<Chapter>(jsonPath);
-    }
-    await workspace.mark(key, {
+    return workspace.cached<Chapter>({
+      key: `chapter:${chapter.id}`,
       kind: 'chapter',
       sourceUrl: chapter.sourceUrl,
-      state: 'running',
-      attempts: (existing?.attempts ?? 0) + 1,
+      read: async () => {
+        if (!(await workspace.exists(jsonPath))) return undefined;
+        if (
+          (await workspace.exists(rawPath)) &&
+          isCopyrightUnavailable(await workspace.readText(rawPath))
+        ) {
+          throw new CopyrightUnavailableError(chapter.title, chapter.sourceUrl);
+        }
+        return chapterSchema.parse(await workspace.readJson(jsonPath));
+      },
+      fetch: async () => {
+        const result = await this.client.getChapter(chapter, signal);
+        await Promise.all([
+          workspace.writeAtomic(rawPath, result.raw),
+          workspace.writeJson(jsonPath, result.chapter),
+        ]);
+        return {
+          value: result.chapter,
+          relativePath: jsonPath,
+          bytes: Buffer.byteLength(result.raw),
+        };
+      },
     });
-    try {
-      const result = await this.client.getChapter(chapter, signal);
-      await Promise.all([
-        workspace.writeAtomic(rawPath, result.raw),
-        workspace.writeJson(jsonPath, result.chapter),
-      ]);
-      await workspace.mark(key, {
-        kind: 'chapter',
-        sourceUrl: chapter.sourceUrl,
-        relativePath: jsonPath,
-        state: 'complete',
-        attempts: (existing?.attempts ?? 0) + 1,
-        bytes: Buffer.byteLength(result.raw),
-      });
-      return result.chapter;
-    } catch (error) {
-      await workspace.mark(key, {
-        kind: 'chapter',
-        sourceUrl: chapter.sourceUrl,
-        state: 'failed',
-        attempts: (existing?.attempts ?? 0) + 1,
-        error: errorMessage(error),
-      });
-      throw error;
-    }
   }
 }
 

@@ -6,7 +6,7 @@ import { CloudflareChallengeError } from '../domain/errors.js';
 import { sha256, stableId } from '../domain/ids.js';
 import type { HttpClient } from '../http/client.js';
 import { isChallengePage } from '../site/auth.js';
-import type { BookWorkspace } from '../storage/workspace.js';
+import { isMissingFile, type BookWorkspace } from '../storage/workspace.js';
 
 export class ImageStore {
   constructor(
@@ -16,62 +16,45 @@ export class ImageStore {
 
   async acquire(sourceUrl: string, role: Asset['role'], signal?: AbortSignal): Promise<Asset> {
     const id = stableId(sourceUrl, 24);
-    const key = `${role}:${id}`;
-    const existing = this.workspace.resource(key);
-    if (existing?.state === 'complete' && existing.relativePath && (await this.workspace.exists(existing.relativePath))) {
-      return this.inspectExisting(id, sourceUrl, existing.relativePath, role);
-    }
-
-    await this.workspace.mark(key, {
+    return this.workspace.cached<Asset>({
+      key: `${role}:${id}`,
       kind: role === 'cover' ? 'cover' : 'image',
       sourceUrl,
-      state: 'running',
-      attempts: (existing?.attempts ?? 0) + 1,
+      read: async (record) =>
+        record.relativePath
+          ? this.inspectExisting(id, sourceUrl, record.relativePath, role)
+          : undefined,
+      fetch: async () => {
+        const { data, response } = await this.http.bytes(sourceUrl, signal);
+        const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+        if (
+          (mediaType === 'text/html' || mediaType === 'application/xhtml+xml') &&
+          isChallengePage(new TextDecoder('gb18030').decode(data))
+        ) {
+          throw new CloudflareChallengeError(sourceUrl);
+        }
+        const normalized = await normalizeImage(data);
+        const relativePath = `assets/${role === 'cover' ? 'cover' : 'images'}/${id}.${normalized.extension}`;
+        await this.workspace.writeAtomic(relativePath, normalized.data);
+        const digest = sha256(normalized.data);
+        return {
+          value: {
+            id,
+            sourceUrl,
+            relativePath,
+            mediaType: normalized.mediaType,
+            sha256: digest,
+            bytes: normalized.data.byteLength,
+            ...(normalized.width ? { width: normalized.width } : {}),
+            ...(normalized.height ? { height: normalized.height } : {}),
+            role,
+          },
+          relativePath,
+          bytes: normalized.data.byteLength,
+          sha256: digest,
+        };
+      },
     });
-
-    try {
-      const { data, response } = await this.http.bytes(sourceUrl, signal);
-      const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-      if (
-        (mediaType === 'text/html' || mediaType === 'application/xhtml+xml') &&
-        isChallengePage(new TextDecoder('gb18030').decode(data))
-      ) {
-        throw new CloudflareChallengeError(sourceUrl);
-      }
-      const normalized = await normalizeImage(data);
-      const relativePath = `assets/${role === 'cover' ? 'cover' : 'images'}/${id}.${normalized.extension}`;
-      await this.workspace.writeAtomic(relativePath, normalized.data);
-      const digest = sha256(normalized.data);
-      await this.workspace.mark(key, {
-        kind: role === 'cover' ? 'cover' : 'image',
-        sourceUrl,
-        relativePath,
-        state: 'complete',
-        attempts: (existing?.attempts ?? 0) + 1,
-        bytes: normalized.data.byteLength,
-        sha256: digest,
-      });
-      return {
-        id,
-        sourceUrl,
-        relativePath,
-        mediaType: normalized.mediaType,
-        sha256: digest,
-        bytes: normalized.data.byteLength,
-        ...(normalized.width ? { width: normalized.width } : {}),
-        ...(normalized.height ? { height: normalized.height } : {}),
-        role,
-      };
-    } catch (error) {
-      await this.workspace.mark(key, {
-        kind: role === 'cover' ? 'cover' : 'image',
-        sourceUrl,
-        state: 'failed',
-        attempts: (existing?.attempts ?? 0) + 1,
-        error: errorMessage(error),
-      });
-      throw error;
-    }
   }
 
   private async inspectExisting(
@@ -79,8 +62,14 @@ export class ImageStore {
     sourceUrl: string,
     relativePath: string,
     role: Asset['role'],
-  ): Promise<Asset> {
-    const data = await readFile(this.workspace.resolve(relativePath));
+  ): Promise<Asset | undefined> {
+    let data: Buffer;
+    try {
+      data = await readFile(this.workspace.resolve(relativePath));
+    } catch (error) {
+      if (isMissingFile(error)) return undefined;
+      throw error;
+    }
     const metadata = await sharp(data, { animated: true }).metadata();
     return {
       id,
@@ -127,10 +116,6 @@ function mediaTypeFor(format?: string): string {
   if (format === 'png') return 'image/png';
   if (format === 'gif') return 'image/gif';
   throw new Error(`不支持的图片格式：${format ?? 'unknown'}`);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function epubImageName(asset: Asset): string {

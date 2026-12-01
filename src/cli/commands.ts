@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { input, password } from '@inquirer/prompts';
 import type { Command } from 'commander';
@@ -7,7 +6,7 @@ import { SessionStore, sessionPath } from '../auth/session.js';
 import { parseBookReference } from '../domain/ids.js';
 import { inspectIllustrations, inspectionExitCode } from '../service/illustration-inspection.js';
 import { userConfigDirectory } from '../storage/paths.js';
-import { manifestSchema } from '../storage/schema.js';
+import { readManifest } from '../storage/workspace.js';
 import {
   parseNonNegativeInteger,
   parsePositiveInteger,
@@ -224,8 +223,7 @@ async function readWorkspaceStatus(
   counts: Record<string, number>;
 }> {
   const id = parseBookReference(reference);
-  const file = path.resolve(workDir, String(id), 'manifest.json');
-  const manifest = manifestSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+  const manifest = await readManifest(path.resolve(workDir, String(id)));
   const counts = Object.values(manifest.resources).reduce<Record<string, number>>(
     (result, resource) => {
       result[resource.state] = (result[resource.state] ?? 0) + 1;

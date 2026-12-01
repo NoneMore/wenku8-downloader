@@ -1,18 +1,46 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Book } from '../domain/book.js';
 import { manifestSchema, type Manifest, type ResourceRecord } from './schema.js';
 
+const MANIFEST = 'manifest.json';
+
 const now = () => new Date().toISOString();
+
+/** Read the manifest of an existing workspace without creating or changing anything. */
+export async function readManifest(directory: string): Promise<Manifest> {
+  const raw = await readFile(path.join(directory, MANIFEST), 'utf8');
+  return manifestSchema.parse(JSON.parse(raw));
+}
+
+export function isMissingFile(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+/** What a fetch produced and what must be recorded once the resource is durable. */
+export interface FetchedResource<T> {
+  value: T;
+  relativePath?: string;
+  bytes?: number;
+  sha256?: string;
+}
+
+export interface ResourceTask<T> {
+  key: string;
+  kind: ResourceRecord['kind'];
+  sourceUrl?: string;
+  /** Fetch and persist the resource. Only resolve after the resource is written. */
+  fetch: () => Promise<FetchedResource<T>>;
+}
+
+export interface CachedResource<T> extends ResourceTask<T> {
+  /** Return the cached value, or undefined when the cached files are unusable. */
+  read: (record: ResourceRecord) => Promise<T | undefined>;
+}
 
 export class BookWorkspace {
   readonly directory: string;
-  readonly rawDirectory: string;
-  readonly chapterDirectory: string;
-  readonly assetDirectory: string;
-  readonly packageDirectory: string;
   readonly manifestPath: string;
-  readonly bookPath: string;
   private manifestWrite = Promise.resolve();
 
   private constructor(
@@ -21,20 +49,14 @@ export class BookWorkspace {
     private manifest: Manifest,
   ) {
     this.directory = path.resolve(rootDirectory, String(bookId));
-    this.rawDirectory = path.join(this.directory, 'raw');
-    this.chapterDirectory = path.join(this.directory, 'chapters');
-    this.assetDirectory = path.join(this.directory, 'assets');
-    this.packageDirectory = path.join(this.directory, 'epub');
-    this.manifestPath = path.join(this.directory, 'manifest.json');
-    this.bookPath = path.join(this.directory, 'book.json');
+    this.manifestPath = path.join(this.directory, MANIFEST);
   }
 
   static async open(rootDirectory: string, bookId: number): Promise<BookWorkspace> {
     const directory = path.resolve(rootDirectory, String(bookId));
-    const manifestPath = path.join(directory, 'manifest.json');
     let manifest: Manifest;
     try {
-      manifest = manifestSchema.parse(JSON.parse(await readFile(manifestPath, 'utf8')));
+      manifest = await readManifest(directory);
     } catch (error) {
       if (!isMissingFile(error)) throw error;
       const timestamp = now();
@@ -49,10 +71,10 @@ export class BookWorkspace {
 
     const workspace = new BookWorkspace(rootDirectory, bookId, manifest);
     await Promise.all([
-      mkdir(path.join(workspace.rawDirectory, 'chapters'), { recursive: true }),
-      mkdir(path.join(workspace.assetDirectory, 'images'), { recursive: true }),
-      mkdir(workspace.chapterDirectory, { recursive: true }),
-      mkdir(workspace.packageDirectory, { recursive: true }),
+      mkdir(path.join(directory, 'raw', 'chapters'), { recursive: true }),
+      mkdir(path.join(directory, 'assets', 'images'), { recursive: true }),
+      mkdir(path.join(directory, 'chapters'), { recursive: true }),
+      mkdir(path.join(directory, 'epub'), { recursive: true }),
     ]);
     await workspace.saveManifest();
     return workspace;
@@ -62,15 +84,43 @@ export class BookWorkspace {
     return structuredClone(this.manifest);
   }
 
-  resource(key: string): ResourceRecord | undefined {
-    return this.manifest.resources[key];
+  /** Reuse a completed resource when its cached files are still usable, otherwise fetch it. */
+  async cached<T>(resource: CachedResource<T>): Promise<T> {
+    const record = this.manifest.resources[resource.key];
+    if (record?.state === 'complete') {
+      const cached = await resource.read(record);
+      if (cached !== undefined) return cached;
+    }
+    return this.attempt(resource);
+  }
+
+  /** Track one fetch attempt, recording failed and complete states in the manifest. */
+  async attempt<T>({ key, kind, sourceUrl, fetch }: ResourceTask<T>): Promise<T> {
+    const attempts = (this.manifest.resources[key]?.attempts ?? 0) + 1;
+    const target = { kind, ...(sourceUrl === undefined ? {} : { sourceUrl }) };
+    await this.mark(key, { ...target, state: 'running', attempts });
+    try {
+      const { value, relativePath, bytes, sha256: digest } = await fetch();
+      await this.mark(key, {
+        ...target,
+        state: 'complete',
+        attempts,
+        ...(relativePath === undefined ? {} : { relativePath }),
+        ...(bytes === undefined ? {} : { bytes }),
+        ...(digest === undefined ? {} : { sha256: digest }),
+      });
+      return value;
+    } catch (error) {
+      await this.mark(key, { ...target, state: 'failed', attempts, error: errorMessage(error) });
+      throw error;
+    }
   }
 
   async mark(
     key: string,
     update: Omit<ResourceRecord, 'key' | 'updatedAt'>,
   ): Promise<ResourceRecord> {
-    const record: ResourceRecord = { key, updatedAt: now(), ...update };
+    const record: ResourceRecord = { ...update, key, updatedAt: now() };
     this.manifest.resources[key] = record;
     await this.saveManifest();
     return record;
@@ -89,8 +139,8 @@ export class BookWorkspace {
     return readFile(this.resolve(relativePath), 'utf8');
   }
 
-  async readJson<T>(relativePath: string): Promise<T> {
-    return JSON.parse(await this.readText(relativePath)) as T;
+  async readJson(relativePath: string): Promise<unknown> {
+    return JSON.parse(await this.readText(relativePath)) as unknown;
   }
 
   async writeAtomic(relativePath: string, data: string | Uint8Array): Promise<string> {
@@ -100,15 +150,6 @@ export class BookWorkspace {
     await writeFile(temporary, data);
     await rename(temporary, target);
     return target;
-  }
-
-  async readBook(): Promise<Book | undefined> {
-    try {
-      return JSON.parse(await readFile(this.bookPath, 'utf8')) as Book;
-    } catch (error) {
-      if (isMissingFile(error)) return undefined;
-      throw error;
-    }
   }
 
   async writeBook(book: Book): Promise<void> {
@@ -133,21 +174,16 @@ export class BookWorkspace {
     return target;
   }
 
-  async clearPackageDirectory(): Promise<void> {
-    await rm(this.packageDirectory, { recursive: true, force: true });
-    await mkdir(this.packageDirectory, { recursive: true });
-  }
-
   private async saveManifest(): Promise<void> {
     this.manifest.updatedAt = now();
     this.manifestWrite = this.manifestWrite
       .catch(() => undefined)
-      .then(() => this.writeAtomic('manifest.json', `${JSON.stringify(this.manifest, null, 2)}\n`))
+      .then(() => this.writeAtomic(MANIFEST, `${JSON.stringify(this.manifest, null, 2)}\n`))
       .then(() => undefined);
     await this.manifestWrite;
   }
 }
 
-function isMissingFile(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -14,6 +14,7 @@ import {
 } from '../domain/errors.js';
 import { EpubBuilder } from '../epub/builder.js';
 import { manifestSchema } from '../storage/schema.js';
+import { BookWorkspace } from '../storage/workspace.js';
 import { Downloader, type ProgressEvent } from './downloader.js';
 import { NonRetryableHttpError } from '../domain/errors.js';
 
@@ -202,6 +203,20 @@ describe('Downloader', () => {
       });
       expect(chapter.mock.calls.map(([item]) => item.title)).toEqual(['第二章', '第三章']);
       expect(build).toHaveBeenCalledOnce();
+      const [firstChapter, secondChapter] = parseCatalogue(catalogue, catalogueUrl).flatMap(
+        (volume) => volume.chapters,
+      );
+      const resumed = manifestSchema.parse(
+        JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+      );
+      expect(resumed.resources[`chapter:${firstChapter!.id}`]).toMatchObject({
+        state: 'complete',
+        attempts: 1,
+      });
+      expect(resumed.resources[`chapter:${secondChapter!.id}`]).toMatchObject({
+        state: 'complete',
+        attempts: 2,
+      });
     });
   }
   const servers: ReturnType<typeof createServer>[] = [];
@@ -284,6 +299,28 @@ describe('Downloader', () => {
     expect(
       Object.values(manifest.resources).every((resource) => resource.state === 'complete'),
     ).toBe(true);
+    expect(manifest.resources.detail).toMatchObject({ state: 'complete', attempts: 1 });
+    expect(manifest.resources.catalogue).toMatchObject({ state: 'complete', attempts: 1 });
+    expect(manifest.resources.epub?.attempts).toBe(2);
+    for (const resource of Object.values(manifest.resources)) {
+      if (resource.kind === 'chapter' || resource.kind === 'image')
+        expect(resource).toMatchObject({ state: 'complete', attempts: 1 });
+    }
+
+    const chapterId = first.book.volumes[0]!.chapters[0]!.id;
+    await rm(path.join(root, '42', 'raw', 'detail.html'));
+    await rm(path.join(root, '42', 'chapters', `${chapterId}.json`));
+    await downloader.download(42, { workDirectory: root, outputDirectory: root });
+    const recovered = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    expect(imageRequests).toBe(1);
+    expect(recovered.resources.detail).toMatchObject({ state: 'complete', attempts: 2 });
+    expect(recovered.resources[`chapter:${chapterId}`]).toMatchObject({
+      state: 'complete',
+      attempts: 2,
+    });
+    expect(recovered.resources.epub?.attempts).toBe(3);
   });
 
   it('stops immediately when a chapter is unavailable for copyright reasons', async () => {
@@ -412,5 +449,68 @@ describe('Downloader', () => {
     expect(failed).toMatchObject({ completed: 0, total: 2 });
     expect(retry).toMatchObject({ completed: 1, total: 2 });
     expect(completed.map((event) => event.completed)).toEqual([1, 2]);
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    const chapters = Object.values(manifest.resources).filter(
+      (resource) => resource.kind === 'chapter',
+    );
+    expect(chapters.every((resource) => resource.state === 'complete')).toBe(true);
+    expect(chapters.map((resource) => resource.attempts).sort()).toEqual([1, 2]);
+  });
+
+  it('keeps rejecting a cached chapter whose raw page reports copyright unavailability', async () => {
+    const details =
+      '<div id="content"><span><b>版权缓存测试</b></span><div>小说作者：测试作者</div><a href="/novel/42/index.htm">目录</a><div id="contentmain">测试简介</div></div>';
+    const book = parseBookDetails(details, 42, 'https://www.wenku8.net/book/42.htm');
+    const catalogue =
+      '<table><tr><td colspan="2">第一卷</td></tr><tr><td><a href="1.htm">第一章</a></td></tr></table>';
+    const chapter = parseCatalogue(catalogue, book.catalogueUrl).flatMap(
+      (volume) => volume.chapters,
+    )[0]!;
+    const root = await mkdtemp(path.join(os.tmpdir(), 'wenku8-copyright-cache-'));
+    const workspace = await BookWorkspace.open(root, 42);
+    await workspace.writeAtomic('raw/detail.html', details);
+    await workspace.mark('detail', {
+      kind: 'detail',
+      sourceUrl: book.sourceUrl,
+      relativePath: 'raw/detail.html',
+      state: 'complete',
+      attempts: 1,
+    });
+    await workspace.writeAtomic('raw/catalogue.html', catalogue);
+    await workspace.mark('catalogue', {
+      kind: 'catalogue',
+      sourceUrl: book.catalogueUrl,
+      relativePath: 'raw/catalogue.html',
+      state: 'complete',
+      attempts: 1,
+    });
+    await workspace.writeAtomic(
+      `raw/chapters/${chapter.id}.html`,
+      '<html>因版权问题，文库不再提供该章节阅读</html>',
+    );
+    await workspace.writeJson(`chapters/${chapter.id}.json`, chapter);
+    await workspace.mark(`chapter:${chapter.id}`, {
+      kind: 'chapter',
+      sourceUrl: chapter.sourceUrl,
+      relativePath: `chapters/${chapter.id}.json`,
+      state: 'complete',
+      attempts: 1,
+    });
+    const client = new Wenku8Client();
+    vi.spyOn(client.http, 'text').mockRejectedValue(new Error('Network forbidden'));
+    const getChapter = vi.spyOn(client, 'getChapter');
+    await expect(
+      new Downloader(client).download(42, { workDirectory: root, outputDirectory: root }),
+    ).rejects.toBeInstanceOf(CopyrightUnavailableError);
+    expect(getChapter).not.toHaveBeenCalled();
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(path.join(root, '42', 'manifest.json'), 'utf8')),
+    );
+    expect(manifest.resources[`chapter:${chapter.id}`]).toMatchObject({
+      state: 'complete',
+      attempts: 1,
+    });
   });
 });

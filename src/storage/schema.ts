@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Chapter } from '../domain/book.js';
 
 export const taskStateSchema = z.enum(['pending', 'running', 'complete', 'failed']);
 
@@ -23,6 +24,32 @@ export const manifestSchema = z.object({
   updatedAt: z.string(),
   resources: z.record(z.string(), resourceSchema),
 });
+
+const textBlockSchema = z.object({
+  type: z.enum(['paragraph', 'heading', 'note']),
+  text: z.string(),
+  level: z.number().int().optional(),
+});
+
+const contentBlockSchema = z.union([
+  textBlockSchema,
+  z.object({
+    type: z.literal('image'),
+    sourceUrl: z.string().nullable(),
+    alt: z.string(),
+    assetId: z.string().optional(),
+  }),
+  z.object({ type: z.literal('separator') }),
+]);
+
+/** Chapter JSON cached in the workspace; must stay readable as a domain Chapter. */
+export const chapterSchema = z.object({
+  id: z.string(),
+  index: z.number().int().nonnegative(),
+  title: z.string(),
+  sourceUrl: z.string(),
+  blocks: z.array(contentBlockSchema),
+}) satisfies z.ZodType<Chapter>;
 
 export type ResourceRecord = z.infer<typeof resourceSchema>;
 export type Manifest = z.infer<typeof manifestSchema>;

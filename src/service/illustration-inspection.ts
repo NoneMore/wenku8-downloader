@@ -7,7 +7,8 @@ import { chapterSha256, type SourceCoordinate } from '../domain/illustration-lay
 import { sha256 } from '../domain/ids.js';
 import { detectIllustrationMarker } from '../site/illustrations.js';
 import { parseCatalogue } from '../site/parser.js';
-import { manifestSchema } from '../storage/schema.js';
+import { chapterSchema, manifestSchema } from '../storage/schema.js';
+import { isMissingFile } from '../storage/workspace.js';
 
 type InspectionCode =
   | 'WORKSPACE_MISSING'
@@ -64,37 +65,9 @@ export interface IllustrationInspectionReport {
   diagnostics: InspectionDiagnostic[];
 }
 
-const textBlockSchema = z.object({
-  type: z.enum(['paragraph', 'heading', 'note']),
-  text: z.string(),
-  level: z.number().int().optional(),
-});
-const chapterSchema = z.object({
-  id: z.string(),
-  index: z.number().int().nonnegative(),
-  title: z.string(),
-  sourceUrl: z.string(),
-  blocks: z.array(
-    z.union([
-      textBlockSchema,
-      z.object({
-        type: z.literal('image'),
-        sourceUrl: z.string().nullable(),
-        alt: z.string(),
-        assetId: z.string().optional(),
-      }),
-      z.object({ type: z.literal('separator') }),
-    ]),
-  ),
-});
-
 const assetHintsSchema = z.object({
   assets: z.array(z.object({ sourceUrl: z.string(), relativePath: z.string() })),
 });
-
-function isMissing(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
 
 function within(directory: string, target: string): boolean {
   const relative = path.relative(directory, target);
@@ -138,7 +111,7 @@ export async function inspectIllustrations(
     if (!(await stat(directory)).isDirectory()) return fatal('WORKSPACE_MISSING');
     realDirectory = await realpath(directory);
   } catch (error) {
-    return fatal(isMissing(error) ? 'WORKSPACE_MISSING' : 'MANIFEST_INVALID');
+    return fatal(isMissingFile(error) ? 'WORKSPACE_MISSING' : 'MANIFEST_INVALID');
   }
   const safePath = async (relative: string): Promise<string> => {
     const target = path.resolve(directory, relative);
@@ -227,7 +200,7 @@ export async function inspectIllustrations(
         return {
           relativePath,
           assetSha256: null,
-          code: isMissing(error)
+          code: isMissingFile(error)
             ? ('IMAGE_FILE_MISSING' as const)
             : ('IMAGE_FILE_INVALID' as const),
         };
@@ -246,12 +219,12 @@ export async function inspectIllustrations(
       }
       let chapter: Chapter;
       try {
-        chapter = chapterSchema.parse(await json(`chapters/${expected.id}.json`)) as Chapter;
+        chapter = chapterSchema.parse(await json(`chapters/${expected.id}.json`));
         if (chapter.id !== expected.id || chapter.sourceUrl !== chapterUrl)
           throw new Error('Chapter identity mismatch');
       } catch (error) {
         report.diagnostics.push({
-          code: isMissing(error) ? 'CHAPTER_MISSING' : 'CHAPTER_INVALID',
+          code: isMissingFile(error) ? 'CHAPTER_MISSING' : 'CHAPTER_INVALID',
           chapterUrl,
         });
         continue;
