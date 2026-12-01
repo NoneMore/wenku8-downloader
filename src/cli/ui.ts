@@ -3,6 +3,8 @@ import boxen from 'boxen';
 import type { Book, BookSummary } from '../domain/book.js';
 import type { HttpRetryEvent } from '../http/client.js';
 import type { ProgressEvent } from '../service/downloader.js';
+import type { IllustrationLayoutReport } from '../service/illustration-layout.js';
+import type { IllustrationInspectionReport } from '../service/illustration-inspection.js';
 import type { Wenku8Client } from '../site/client.js';
 
 const PHASE_LABELS: Record<ProgressEvent['phase'], string> = {
@@ -73,6 +75,22 @@ export function printDownloadSummary(result: { book: Book; epubPath: string; wor
     ['输出', result.epubPath],
     ['工作区', result.workspaceDirectory],
   ])));
+}
+
+export function printIllustrationLayout(layout: IllustrationLayoutReport): void {
+  console.log(
+    `插图布局：恢复 ${layout.counts.recoveredUrls}，映射 ${layout.counts.appliedMappings}，未映射 ${layout.counts.unresolvedSymbols}，URL 碎片 ${layout.counts.legacyUrlFragments}；详情见工作区 illustration-layout.json`,
+  );
+}
+
+export function printIllustrationReport(report: IllustrationInspectionReport): void {
+  console.log(
+    `插图检查：${report.status}；章节 ${report.counts.chaptersInspected}/${report.counts.chaptersExpected ?? '?'}，符号标记 ${report.counts.symbolMarkers}，URL 标记 ${report.counts.urlMarkers}，可用图片 ${report.counts.availableImages}/${report.counts.imageCandidates}，URL 碎片 ${report.counts.legacyUrlFragments}`,
+  );
+  for (const diagnostic of report.diagnostics)
+    console.log(
+      `${diagnostic.code}${diagnostic.chapterUrl ? ` ${diagnostic.chapterUrl}` : ''}${diagnostic.blockIndex === undefined ? '' : ` #${diagnostic.blockIndex}`}`,
+    );
 }
 
 export function printStatus(data: {

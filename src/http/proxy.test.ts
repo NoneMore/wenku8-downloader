@@ -15,7 +15,7 @@ import iconv from 'iconv-lite';
 import { HttpClient } from './client.js';
 import { resolveProxy, validateProxy } from './proxy.js';
 import { NonRetryableHttpError } from '../domain/errors.js';
-import { userConfigDirectory } from '../cli/paths.js';
+import { userConfigDirectory } from '../storage/paths.js';
 
 const execFileAsync = promisify(execFile);
 const cleanup: Array<() => Promise<unknown>> = [];

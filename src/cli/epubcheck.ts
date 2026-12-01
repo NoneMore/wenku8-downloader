@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { printDoctorStatus } from './ui.js';
 
 export async function runEpubCheck(file: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -22,4 +23,10 @@ export async function commandAvailable(
     child.once('error', () => resolve(false));
     child.once('exit', (code) => resolve(code === 0));
   });
+}
+
+export async function checkEnvironment(): Promise<void> {
+  const epubcheck = await commandAvailable('epubcheck');
+  const java = await commandAvailable('java', ['-version']);
+  printDoctorStatus({ node: process.version, java, epubcheck });
 }

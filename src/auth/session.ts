@@ -4,7 +4,7 @@ import path from 'node:path';
 import { CookieJar } from 'tough-cookie';
 import { z } from 'zod';
 import lockfile from 'proper-lockfile';
-import { userConfigDirectory, type UserDirectoryOptions } from '../cli/paths.js';
+import { userConfigDirectory, type UserDirectoryOptions } from '../storage/paths.js';
 import type { CookieUpdate } from '../http/client.js';
 
 export interface AccountSession {
